@@ -5,3 +5,21 @@
 .feedback-form textarea { resize:vertical; }.feedback-form p { font-size:13px; line-height:1.7; }
 .feedback-form .feedback-confirm { display:flex; align-items:flex-start; gap:12px; line-height:1.6; }.feedback-confirm input { margin-top:5px; flex-shrink:0; }
 .feedback-event { padding:18px 0; border-top:1px solid #e1e9ef; }.feedback-list blockquote { margin:18px 0; padding-left:16px; border-left:3px solid #a7cbbf; white-space:pre-wrap; }
+
+.test-survey { margin: 1.5rem 0; padding: 1.5rem; border: 1px solid #d8d1ff; border-radius: 16px; background: #faf9ff; }
+.test-survey h2:focus { outline: 2px solid #6543e8; outline-offset: 4px; }
+.survey-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
+.survey-criterion { min-width: 0; margin: 0; padding: 1rem; border: 1px solid #d9dfeb; border-radius: 12px; background: white; }
+.survey-criterion legend { padding: 0 .3rem; font-weight: 700; }
+.survey-criterion p { font-size: .9rem; }
+.survey-ratings { display: flex; gap: .6rem; margin: .8rem 0; }
+.survey-ratings label { display: flex; align-items: center; gap: .3rem; padding: .55rem; min-height: 44px; border: 1px solid #ccd3e1; border-radius: 9px; cursor: pointer; }
+.survey-ratings label.selected { color: #4826c6; border-color: #6841ed; background: #f0eaff; }
+.survey-ratings label:focus-within { outline: 2px solid #6841ed; outline-offset: 2px; }
+.survey-suggestion { display: block; font-size: .85rem; }
+.survey-suggestion textarea { display: block; width: 100%; box-sizing: border-box; padding: .65rem; margin-top: .4rem; border: 1px solid #ccd3e1; border-radius: 8px; font: inherit; resize: vertical; }
+.survey-scale { font-size: .85rem; }
+.survey-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.survey-summary dt { font-weight:700; }
+.survey-summary dd { margin: .3rem 0; overflow-wrap:anywhere; }
+@media(max-width:700px) { .survey-grid,.survey-summary { grid-template-columns:1fr; } .test-survey { padding:1rem; } .survey-ratings { gap:.35rem; } }

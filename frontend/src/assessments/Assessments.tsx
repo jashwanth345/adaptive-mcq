@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { Badge, ErrorNotice, Icon } from '../ui';
 import './assessments.css';
+import { assessmentInviteLink, inviteCode } from './invites';
 
 interface Page<T> { items: T[]; total: number }
 interface Summary { id: string; title: string; state: string; question_count: number }
 interface Settings { time_limit_seconds: number | null; max_attempts: number; randomize_questions: boolean; randomize_options: boolean; release_policy: string }
-interface Detail extends Summary, Settings { revision: number; course_id: string; can_publish: boolean; issued_code: string | null; questions: { version_id: string; position: number; version: number; stem: string; state: string; mode: string }[]; participants: { student_id: string; email: string; display_name: string; active: boolean }[]; codes: { id: string; expires_at: string; revoked_at: string | null; active: boolean }[] }
+interface Detail extends Summary, Settings { revision: number; course_id: string; can_publish: boolean; issued_code: string | null; questions: { version_id: string; position: number; version: number; stem: string; state: string; mode: string }[]; participants: { student_id: string; email: string; display_name: string; active: boolean }[]; codes: { id: string; expires_at: string; revoked_at: string | null; active: boolean; self_enroll: boolean }[] }
 interface Candidate { id: string; version: number; stem: string; state: string; mode: string }
 interface Admission extends Settings { id: string; title: string; question_count: number; available: boolean }
 const root = '/teacher/assessments';
@@ -44,12 +45,12 @@ function TeacherWorkspace() {
     const controller = new AbortController(); pending.current = controller; setBusy(true); setError(null); setNotice('');
     try {
       const result = await authenticated<Detail>(path, { body: { ...body, idempotency_key: retry.current.key }, signal: controller.signal });
-      if (!controller.signal.aborted) { setDetail(result); setCreating(false); setRefresh(n => n + 1); retry.current = null; setNotice(action === 'publish' ? 'Assessment published. Share the reference code with permitted students.' : action === 'rotate' ? 'New code created. Earlier codes no longer grant access.' : action === 'revoke' ? 'Reference codes revoked. New access is blocked.' : action === 'close' ? 'Assessment closed. Existing records are preserved.' : 'Assessment changes saved.'); }
+      if (!controller.signal.aborted) { setDetail(result); setCreating(false); setRefresh(n => n + 1); retry.current = null; setNotice(action === 'publish' ? 'Assessment published. Copy the invite link and share it with your students.' : action === 'rotate' ? 'New code created. Earlier codes no longer grant access.' : action === 'revoke' ? 'Reference codes revoked. New access is blocked.' : action === 'close' ? 'Assessment closed. Existing records are preserved.' : 'Assessment changes saved.'); }
     } catch (err) { if (!controller.signal.aborted) setError(err); } finally { if (!controller.signal.aborted) setBusy(false); }
   }
   return <>
     <div className="page-heading"><div><span className="eyebrow">From approval to classroom</span><h1 tabIndex={-1}>Your assessments</h1><p>Prepare a question set, choose your students and publish with confidence.</p></div><Badge tone="purple">Teacher dashboard</Badge></div>
-    <div className="assessment-steps"><span><Icon name="book" />Prepare</span><span>→</span><span><Icon name="shield" />Check & publish</span><span>→</span><span>Share reference code</span></div>
+    <div className="assessment-steps"><span><Icon name="book" />Prepare</span><span>→</span><span><Icon name="shield" />Check & publish</span><span>→</span><span>Share invite link</span></div>
     <ErrorNotice error={error} />{notice && <p className="notice success" role="status">{notice}</p>}
     <div className="assessment-layout"><aside className="panel"><div className="section-heading"><h2>Assessment library</h2><span>{page?.total ?? 0}</span></div>
       <button className="btn primary full" disabled={busy} onClick={() => { setDetail(null); setCreating(true); setError(null); setNotice(''); }}>Create assessment</button>
@@ -69,8 +70,8 @@ function TeacherWorkspace() {
           {detail.state === 'draft' && <details><summary>Edit assessment draft</summary><DraftForm key={`${detail.id}-${detail.revision}`} initial={detail} busy={busy} save={body => void change('save', body)} /></details>}
           {detail.state !== 'draft' && <p>Questions and settings are fixed after publication. Students can start admitted attempts and submit their saved answers.</p>}
         </section>
-        <Participants key={detail.id} detail={detail} busy={busy} change={body => void change('participants', body)} />
         <Publication key={`${detail.id}-${detail.state}`} detail={detail} busy={busy} change={(action, body) => void change(action, body)} />
+        <Participants key={detail.id} detail={detail} busy={busy} change={body => void change('participants', body)} />
       </>}
     </div></div>
   </>;
@@ -128,27 +129,30 @@ function DraftForm({ initial, busy, save }: { initial?: Detail; busy: boolean; s
 }
 
 function Participants({ detail, busy, change }: { detail: Detail; busy: boolean; change: (body: Record<string, unknown>) => void }) {
-  return <section className="panel"><h2>Permitted students</h2><p>A reference code works only for students you allow here. Students must register first.</p>
-    <form aria-label="Permit student" onSubmit={event => { event.preventDefault(); if (!busy) change({ email: String(new FormData(event.currentTarget).get('email')).trim().toLowerCase(), active: true }); }}><fieldset disabled={busy || detail.state === 'closed'}><label className="field">Student email<input type="email" name="email" aria-label="Student email" required maxLength={254} placeholder="student@example.com" /></label><button className="btn secondary" type="submit">Allow student</button></fieldset></form>
-    {detail.participants.length === 0 && <p>No students allowed yet. Add participants before sharing the code.</p>}
+  return <section className="panel"><h2>Students</h2><p>{detail.codes.some(c => c.active && c.self_enroll) ? "Students who open the invite link and sign in are added here automatically. You can remove access at any time." : "Enable invite-link enrollment when publishing or creating a replacement code to avoid adding emails manually. You can also allow students individually below."}</p>
+    <details><summary>Add a student manually (optional)</summary><form aria-label="Permit student" onSubmit={event => { event.preventDefault(); if (!busy) change({ email: String(new FormData(event.currentTarget).get('email')).trim().toLowerCase(), active: true }); }}><fieldset disabled={busy || detail.state === 'closed'}><label className="field">Student email<input type="email" name="email" aria-label="Student email" required maxLength={254} placeholder="student@example.com" /></label><button className="btn secondary" type="submit">Allow student</button></fieldset></form></details>
+    {detail.participants.length === 0 && <p>No students have joined yet.</p>}
     <ul className="assessment-participants">{detail.participants.map(p => <li key={p.student_id}><div><strong>{p.display_name}</strong><small>{p.email} · {p.active ? 'Allowed' : 'Removed'}</small></div><button aria-label={`${p.active ? 'Remove access' : 'Restore access'} for ${p.email}`} className="text-button" disabled={busy || detail.state === 'closed'} onClick={() => change({ email: p.email, active: !p.active })}>{p.active ? 'Remove access' : 'Restore access'}<span className="sr-only"> for {p.email}</span></button></li>)}</ul>
   </section>;
 }
 
 function Publication({ detail, busy, change }: { detail: Detail; busy: boolean; change: (action: string, body: Record<string, unknown>) => void }) {
+  const [selfEnroll, setSelfEnroll] = useState(detail.state === 'draft' || detail.codes.some(c => c.active && c.self_enroll));
   const [expiry, setExpiry] = useState(24); const [confirm, setConfirm] = useState(''); const [copied, setCopied] = useState('');
   useEffect(() => { setConfirm(''); setCopied(''); }, [detail]);
   const active = detail.codes.find(code => code.active);
-  async function copy() { try { await navigator.clipboard.writeText(detail.issued_code!); setCopied('Code copied.'); } catch { setCopied('Select the code and copy it manually.'); } }
-  return <section className="panel"><div className="section-heading"><h2>Publication & reference code</h2><Icon name="shield" /></div>
-    {detail.issued_code && <div className="reference-code"><span className="eyebrow">Share with permitted students</span><strong>{detail.issued_code}</strong><button className="btn secondary" onClick={() => void copy()}>Copy reference code</button><p role="status">{copied || 'Save this code now. Reopening the assessment hides it; you can create a replacement.'}</p></div>}
+  async function copy(link = false) { try { await navigator.clipboard.writeText(link ? assessmentInviteLink(detail.issued_code!) : detail.issued_code!); setCopied(link ? 'Invite link copied.' : 'Code copied.'); } catch { setCopied('Select the link or code below and copy it manually.'); } }
+  return <section className="panel"><div className="section-heading"><h2>Publish & share</h2><Icon name="shield" /></div>
+    {detail.issued_code && <div className="reference-code"><span className="eyebrow">{active?.self_enroll ? "Students can join with this link" : "Share with permitted students"}</span><strong>{detail.issued_code}</strong><label className="field">Invite link<input readOnly aria-label="Invite link" value={assessmentInviteLink(detail.issued_code)} onFocus={event => event.currentTarget.select()} /></label><button className="btn primary" onClick={() => void copy(true)}>Copy invite link</button><button className="btn secondary" onClick={() => void copy()}>Copy reference code</button><p role="status">{copied || 'Save this link now. Reopening the assessment hides it; you can create a replacement.'}</p></div>}
     {active ? <p>Active code expires {date(active.expires_at)}.</p> : <p>No active reference code.</p>}
     {detail.state !== 'closed' && <label className="field">Code expiry in hours<input aria-label="Code expiry in hours" type="number" min={1} max={720} step={1} value={expiry} disabled={busy} onChange={event => setExpiry(Number(event.target.value))} /></label>}
+    {detail.state !== 'closed' && <label className="assessment-check"><input type="checkbox" checked={selfEnroll} disabled={busy} onChange={event => setSelfEnroll(event.target.checked)} />Allow students with the invite link to join automatically</label>}
+    {detail.state !== 'closed' && <p className="muted">{selfEnroll ? 'Any signed-in student with the link or code can join. Their account email is added to your student list. Share it with your class only.' : 'Only students you add individually can join.'} {detail.state === 'published' && 'Changes apply when you create a replacement code.'}</p>}
     <div className="assessment-actions">
       {detail.state === 'draft' && <button className="btn primary" disabled={busy || !detail.can_publish || !Number.isInteger(expiry) || expiry < 1 || expiry > 720} onClick={() => setConfirm('publish')}>Publish assessment</button>}
       {detail.state === 'published' && <><button className="btn primary" disabled={busy || !Number.isInteger(expiry) || expiry < 1 || expiry > 720} onClick={() => setConfirm('rotate')}>Create replacement code</button><button className="btn secondary" disabled={busy || !active} onClick={() => setConfirm('revoke')}>Revoke codes</button><button className="btn danger" disabled={busy} onClick={() => setConfirm('close')}>Close assessment</button></>}
     </div>
-    {confirm && <div className="notice warning" role="group" aria-label="Confirm assessment action"><p>{confirm === 'publish' ? 'Publish these exact question versions and settings? They cannot be edited afterward. All release checks will run again.' : confirm === 'rotate' ? 'Replace the code? Students must join again with the new code before a new attempt.' : confirm === 'revoke' ? 'Revoke all codes and block new access? Existing records will be preserved.' : 'Close this assessment permanently and revoke its codes? Existing records will be preserved.'}</p><button className="btn secondary" disabled={busy} onClick={() => setConfirm('')}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => change(confirm, confirm === 'publish' ? { revision: detail.revision, expiry_hours: expiry } : confirm === 'rotate' ? { expiry_hours: expiry } : {})}>Confirm {confirm === 'rotate' ? 'replacement' : confirm}</button></div>}
+    {confirm && <div className="notice warning" role="group" aria-label="Confirm assessment action"><p>{confirm === 'publish' ? 'Publish these exact question versions and settings? They cannot be edited afterward. All release checks will run again.' : confirm === 'rotate' ? 'Replace the code? Students must join again with the new code before a new attempt.' : confirm === 'revoke' ? 'Revoke all codes and block new access? Existing records will be preserved.' : 'Close this assessment permanently and revoke its codes? Existing records will be preserved.'}</p><button className="btn secondary" disabled={busy} onClick={() => setConfirm('')}>Cancel</button><button className="btn primary" disabled={busy} onClick={() => change(confirm, confirm === 'publish' ? { revision: detail.revision, expiry_hours: expiry, self_enroll: selfEnroll } : confirm === 'rotate' ? { expiry_hours: expiry, self_enroll: selfEnroll } : {})}>Confirm {confirm === 'rotate' ? 'replacement' : confirm}</button></div>}
     <p>Expiry, removal and revocation block new access. Codes do not grant access to private documents or answer keys.</p>
   </section>;
 }
@@ -164,9 +168,12 @@ export function JoinAssessment() {
 }
 
 function JoinWorkspace() {
-  const navigate = useNavigate(); const startRetry = useRef<{ id: string; key: string } | null>(null);
+  const navigate = useNavigate(); const location = useLocation();
+  const invitation = inviteCode(location.hash, location.state);
+  const autoJoin = useRef<string>('');
+  const startRetry = useRef<{ id: string; key: string } | null>(null);
   const { authenticated } = useAuth(); const [page, setPage] = useState<Page<Admission> | null>(null); const [offset, setOffset] = useState(0); const [refresh, setRefresh] = useState(0);
-  const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [joined, setJoined] = useState<Admission | null>(null); const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [joined, setJoined] = useState<Admission | null>(null); const [code, setCode] = useState(() => invitation);
   const pending = useRef<AbortController | null>(null); useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => { const controller = new AbortController(); authenticated<Page<Admission>>(`/student/assessments?offset=${offset}&limit=6`, { signal: controller.signal }).then(data => { if (!controller.signal.aborted) setPage(data); }).catch(err => { if (!controller.signal.aborted) setError(err); }); return () => controller.abort(); }, [authenticated, offset, refresh]);
   async function start(id: string) {
@@ -176,14 +183,24 @@ function JoinWorkspace() {
     try { const result = await authenticated<{ id: string }>(`/student/assessments/${id}/attempts`, { body: { idempotency_key: startRetry.current.key }, signal: controller.signal }); if (!controller.signal.aborted) navigate(`/attempts/${result.id}`); }
     catch (err) { if (!controller.signal.aborted) setError(err); } finally { if (!controller.signal.aborted) setBusy(false); }
   }
-  async function join(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy) return; const controller = new AbortController(); pending.current = controller; setBusy(true); setError(null); setJoined(null);
-    try { const result = await authenticated<Admission>('/student/assessments/join', { body: { code }, signal: controller.signal }); if (!controller.signal.aborted) { setJoined(result); setCode(''); setOffset(0); setRefresh(n => n + 1); } }
+  async function join(event?: FormEvent<HTMLFormElement>, selectedCode = code) {
+    event?.preventDefault(); if (busy) return; const controller = new AbortController(); pending.current = controller; setBusy(true); setError(null); setJoined(null);
+    try { const result = await authenticated<Admission>('/student/assessments/join', { body: { code: selectedCode }, signal: controller.signal }); if (!controller.signal.aborted) { setJoined(result); setCode(''); setOffset(0); setRefresh(n => n + 1); navigate('/join-assessment', { replace: true, state: null }); } }
     catch (err) { if (!controller.signal.aborted) setError(err); } finally { if (!controller.signal.aborted) setBusy(false); }
   }
-  return <><div className="page-heading"><div><span className="eyebrow">Your classroom connection</span><h1 tabIndex={-1}>Join an assessment</h1><p>Use the code your teacher shared with you.</p></div><Badge tone="green">Student dashboard</Badge></div>
-    <div className="assessment-join-grid"><section className="panel"><Icon name="book" size={30} /><h2>A code opens the classroom</h2><p>Your teacher must allow your registered email before you can join.</p><ErrorNotice error={error} />
-      <form onSubmit={join} aria-label="Join assessment"><fieldset disabled={busy}><label className="field">Reference code<input aria-label="Reference code" name="code" value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} required maxLength={64} placeholder="MCQ-XXXX-XXXX-XXXX-XXXX-XXXX" /></label><button className="btn primary" type="submit" disabled={busy || !code.trim()}>{busy ? 'Checking code…' : 'Join assessment'}</button></fieldset></form>
+  useEffect(() => {
+    // Defer until the committed mount; StrictMode's discarded mount is cancelled.
+    if (!invitation || autoJoin.current === invitation) return;
+    const timer = window.setTimeout(() => {
+      autoJoin.current = invitation;
+      setCode(invitation);
+      void join(undefined, invitation);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [invitation]);
+  return <><div className="page-heading"><div><span className="eyebrow">Your classroom connection</span><h1 tabIndex={-1}>Join an assessment</h1><p>Open your teacher’s invite link or enter their reference code.</p></div><Badge tone="green">Student dashboard</Badge></div>
+    <div className="assessment-join-grid"><section className="panel"><Icon name="book" size={30} /><h2>Join your class</h2><p>With an open invitation, your account email is added to the teacher’s student list automatically. Private assessments need the teacher’s permission.</p><ErrorNotice error={error} />
+      <form onSubmit={event => void join(event)} aria-label="Join assessment"><fieldset disabled={busy}><label className="field">Reference code<input aria-label="Reference code" name="code" value={code} onChange={event => setCode(event.target.value)} autoComplete="off" spellCheck={false} required maxLength={64} placeholder="MCQ-XXXX-XXXX-XXXX-XXXX-XXXX" /></label><button className="btn primary" type="submit" disabled={busy || !code.trim()}>{busy ? 'Checking code…' : 'Join assessment'}</button></fieldset></form>
       {joined && <p className="notice success" role="status">{joined.available ? `You joined ${joined.title}.` : 'Your admission was recorded, but access is currently unavailable.'} Open it below when you are ready.</p>}
       <p>Joining does not start an attempt or reveal questions and answers.</p></section>
       <section className="panel"><div className="section-heading"><h2>Your joined assessments</h2><button className="text-button" disabled={busy} onClick={() => setRefresh(n => n + 1)}>Refresh joined assessments</button></div>

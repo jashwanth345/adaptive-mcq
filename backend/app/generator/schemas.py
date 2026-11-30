@@ -67,13 +67,14 @@ class GenerateRequest(BaseModel):
     batch_id: UUID | None = None
     batch_count: int | None = Field(default=None, ge=10, le=30)
     batch_index: int = Field(default=0, ge=0, le=29)
+    batch_attempt: int = Field(default=0, ge=0, le=29)
 
     @model_validator(mode="after")
     def batch_consistent(self):
         if self.batch_count is None:
-            if self.batch_id is not None or self.batch_index != 0:
+            if self.batch_id is not None or self.batch_index != 0 or self.batch_attempt != 0:
                 raise ValueError("Batch metadata must be supplied together")
-        elif self.batch_id is None or self.batch_index >= self.batch_count:
+        elif self.batch_id is None or self.batch_index >= self.batch_count or self.batch_attempt >= self.batch_count:
             raise ValueError("Question index must be inside a 10–30 question batch")
         return self
 
@@ -85,20 +86,27 @@ class GenerateRequest(BaseModel):
         return value
 
 
+class SearchReadiness(BaseModel):
+    ready: bool
+    provider: str
+    error_code: str | None
+
+
 class Readiness(BaseModel):
-    mode: Literal["mock", "disabled", "ollama"]
+    mode: Literal["mock", "disabled", "ollama", "gemini", "groq"]
     ready: bool
     hardware: dict
-    selection_status: Literal["Hardware-validated model selection: pending"]
+    selection_status: Literal["Hardware-validated model selection: pending", "Cloud Gemini configured; quality evaluation pending", "Groq configured"]
     model: str
     error_code: str | None
+    web_search: SearchReadiness | None = None
 
 
 class DraftSummary(BaseModel):
     id: UUID
     topic: str
     stem: str
-    mode: Literal["mock", "ollama"]
+    mode: Literal["mock", "ollama", "gemini", "groq"]
     created_at: datetime
 
 
@@ -120,3 +128,14 @@ class DraftPage(BaseModel):
     total: int
     offset: int
     limit: int
+
+
+class BatchResumeItem(BaseModel):
+    index: int
+    draft: Draft
+    reviewed: str | None
+
+
+class BatchResume(BaseModel):
+    id: UUID
+    items: list[BatchResumeItem]

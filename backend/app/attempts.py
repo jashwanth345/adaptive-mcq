@@ -40,6 +40,17 @@ class Practice(Command):
     version_id: UUID
 
 
+class PracticeSet(Command):
+    version_ids: list[UUID] = Field(min_length=1, max_length=30)
+
+    @field_validator("version_ids")
+    @classmethod
+    def distinct_versions(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Select distinct questions")
+        return value
+
+
 class Item(BaseModel):
     position: int
     version_id: UUID
@@ -89,6 +100,7 @@ def checked(result):
         "ATTEMPT_KEY_CONFLICT": 409,
         "ATTEMPT_FINISHED": 409,
         "PRACTICE_BLOCKED": 409,
+        "TEST_FEEDBACK_REQUIRED": 409,
         "ATTEMPT_INVALID": 422,
     }
     raise AuthError(
@@ -166,3 +178,8 @@ def submit(attempt_id: UUID, payload: Submit, principal: Student, request: Reque
 @router.post("/practice/start", response_model=AttemptView, response_model_exclude_none=True)
 def practice(payload: Practice, principal: Student, request: Request):
     return service(request).change(principal.user["id"], payload.version_id, payload, "practice")
+
+
+@router.post("/practice/sets/start", response_model=AttemptView, response_model_exclude_none=True)
+def practice_set(payload: PracticeSet, principal: Student, request: Request):
+    return service(request).change(principal.user["id"], payload.version_ids[0], payload, "practice_set")

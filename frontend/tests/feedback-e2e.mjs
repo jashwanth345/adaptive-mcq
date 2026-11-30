@@ -116,7 +116,7 @@ try {
   await page.setViewportSize({width:1440,height:1000});
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
   await page.getByLabel('Email address').fill('teacher.fixture@example.com');await page.getByLabel('Password',{exact:true}).fill('Fixture teacher 42!');await page.getByRole('button',{name:'Sign in',exact:true}).click();
-  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Feedback review',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Question issue review',exact:true}).click();
   await expect(page.getByText(/1 unresolved reporters \/ 1 exposed students/)).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:path.join(output,'feedback-queue-desktop.png'),fullPage:true});
   await page.getByRole('article').filter({hasText:'1 unresolved reporters'}).getByRole('link',{name:'Review reports',exact:true}).click();

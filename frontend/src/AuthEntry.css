@@ -1,0 +1,25 @@
+.auth-entry { min-height: 100dvh; padding: 30px clamp(22px, 6vw, 90px); background: #f7f9f9; color: #19363e; }
+.auth-entry-top { display: flex; justify-content: space-between; align-items: center; gap: 18px; max-width: 1120px; margin: auto; }
+.auth-entry-top > a { font-size: 13px; }
+.auth-entry-content { max-width: 800px; margin: clamp(48px, 10vh, 110px) auto 40px; }
+.auth-entry-content > h1 { margin: 12px 0; font-size: clamp(28px, 4vw, 38px); letter-spacing: -1px; line-height: 1.2; }
+.auth-entry-content > p { color: #62767d; }
+.auth-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 34px 0; }
+.auth-role-card { display: flex; flex-direction: column; align-items: flex-start; background: white; border: 1px solid #d4dfe1; border-radius: 10px; padding: 30px; color: #19363e; text-decoration: none; transition: border-color .15s, box-shadow .15s; }
+.auth-role-card:hover { border-color: #087d80; box-shadow: 0 4px 18px #153c3f0b; text-decoration: none; }
+.auth-role-card:focus-visible { outline: 3px solid #087d80; outline-offset: 4px; }
+.auth-role-icon { display: inline-flex; padding: 13px; border-radius: 8px; color: #087d80; background: #edf5f3; }
+.auth-role-card h2 { margin: 24px 0 10px; font-size: 23px; }
+.auth-role-card p { font-size: 14px; line-height: 1.7; margin: 0 0 30px; color: #62767d; }
+.auth-role-action { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 10px; margin-top: auto; padding-top: 20px; border-top: 1px solid #e3e9eb; font-size: 14px; font-weight: 650; color: #087d80; }
+.auth-role-switch { border-top: 1px solid #e3e9eb; padding-top: 18px; margin: 18px 0; font-size: 12px; color: #62767d; text-align: center; }
+.auth-role-switch a { margin-left: 6px; font-weight: 650; }
+@media (max-width: 580px) {
+  .auth-entry-top { align-items: flex-start; }
+  .auth-entry-top .brand { font-size: 17px; }
+  .auth-entry-top > a { font-size: 11px; white-space: nowrap; }
+  .auth-role-grid { grid-template-columns: 1fr; gap: 16px; margin: 26px 0; }
+  .auth-role-card { padding: 24px; }
+  .auth-role-card h2 { margin-top: 18px; }
+  .auth-role-card p { margin-bottom: 20px; }
+}

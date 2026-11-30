@@ -72,6 +72,7 @@ describe('assessment publication', () => {
   it('allows a registered email without sending a message', async () => {
     call.mockImplementation(async (path, options) => { if (options?.body) return { ...active, participants: [{ student_id: id, display_name: 'Student', email: 'learner@example.com', active: true }] }; return load(path); });
     mount(); await userEvent.click(await screen.findByRole('button', { name: /Database assessment/ }));
+    await userEvent.click(screen.getByText('Add a student manually (optional)'));
     await userEvent.type(await screen.findByLabelText('Student email'), 'learner@example.com');
     await userEvent.click(screen.getByRole('button', { name: 'Allow student' }));
     expect(await screen.findByRole('button', { name: 'Remove access for learner@example.com' })).toBeInTheDocument();
@@ -114,5 +115,29 @@ describe('student reference code', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/student/assessments/join', expect.objectContaining({ method: 'POST', cache: 'no-store' }));
     await expect(request('/student/assessments?code=secret')).rejects.toThrow('Unsupported');
     await expect(request('/teacher/assessments/../../evil')).rejects.toThrow('Unsupported');
+  });
+});
+
+describe('teacher invite sharing', () => {
+  it('publishes with automatic enrollment and provides a copyable link', async () => {
+    active.can_publish = true;
+    const code = 'MCQ-1234-5678-ABCD-EF01-2345';
+    call.mockImplementation(async (path, options) => options?.body ? { ...active, state: 'published', issued_code: code, codes: [{ id, active: true, self_enroll: true, expires_at: '2099-10-10T12:00:00Z', revoked_at: null }] } : load(path));
+    mount(); await userEvent.click(await screen.findByRole('button', { name: /Database assessment/ }));
+    expect(screen.getByRole('checkbox', { name: /Allow students with the invite link/ })).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Publish assessment' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+    expect(await screen.findByLabelText('Invite link')).toHaveValue(`${window.location.origin}/join-assessment#invite=${code}`);
+    expect(screen.getByRole('button', { name: 'Copy invite link' })).toBeInTheDocument();
+    expect(call).toHaveBeenCalledWith(`/teacher/assessments/${id}/publish`, expect.objectContaining({ body: expect.objectContaining({ self_enroll: true }) }));
+  });
+  it('lets a teacher explicitly keep the individual email allowlist', async () => {
+    active.can_publish = true;
+    call.mockImplementation(async (path, options) => options?.body ? active : load(path));
+    mount(); await userEvent.click(await screen.findByRole('button', { name: /Database assessment/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Allow students with the invite link/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Publish assessment' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith(`/teacher/assessments/${id}/publish`, expect.objectContaining({ body: expect.objectContaining({ self_enroll: false }) })));
   });
 });

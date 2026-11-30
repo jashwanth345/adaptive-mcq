@@ -15,7 +15,7 @@ from .extract import MAX_BYTES, OCR_SPLITTER, SPLITTER, clean_text, text_chunks
 
 
 def reject(code, status=422):
-    return AuthError(status, code, "The PDF could not be processed.")
+    return AuthError(status, code, "The document could not be processed.")
 
 
 class MaterialService:
@@ -118,8 +118,8 @@ class MaterialService:
             ).scalar_one()
             document = session.execute(
                 text("""
-                INSERT INTO mcq.documents(material_id,owner_id,version,storage_key,sha256,byte_size,page_count)
-                VALUES(:material,:owner,1,:key,:hash,:size,:pages) RETURNING id
+                INSERT INTO mcq.documents(material_id,owner_id,version,storage_key,sha256,byte_size,page_count,source_format)
+                VALUES(:material,:owner,1,:key,:hash,:size,:pages,:format) RETURNING id
             """),
                 {
                     "material": material,
@@ -128,6 +128,7 @@ class MaterialService:
                     "hash": digest,
                     "size": size,
                     "pages": data["page_count"],
+                    "format": path.suffix.lower()[1:],
                 },
             ).scalar_one()
             session.execute(
@@ -159,7 +160,7 @@ class MaterialService:
             rows = (
                 session.execute(
                     text("""
-                SELECT m.id,m.title,m.created_at,d.page_count,d.byte_size,
+                SELECT m.id,m.title,m.created_at,d.page_count,d.byte_size,d.source_format,
                 (SELECT count(*) FROM mcq.chunks c WHERE c.document_id=d.id) AS chunk_count
                 FROM mcq.materials m JOIN mcq.documents d ON d.material_id=m.id
                 WHERE m.owner_id=:owner AND NOT m.archived AND d.version=1
@@ -188,7 +189,7 @@ class MaterialService:
             row = (
                 session.execute(
                     text("""
-                SELECT m.id,m.title,m.created_at,d.id AS document,d.page_count,d.byte_size,
+                SELECT m.id,m.title,m.created_at,d.id AS document,d.page_count,d.byte_size,d.source_format,
                 (SELECT count(*) FROM mcq.chunks c WHERE c.document_id=d.id) AS chunk_count
                 FROM mcq.materials m JOIN mcq.documents d ON d.material_id=m.id
                 WHERE m.id=:material AND m.owner_id=:owner AND NOT m.archived AND d.version=1
@@ -233,17 +234,19 @@ class MaterialService:
                 ),
             }
 
-    def new_path(self):
+    def new_path(self, kind='pdf'):
         self.root.mkdir(parents=True, exist_ok=True)
         # Refuse a redirected upload directory. Filenames never come from clients.
         if self.root.is_symlink() or self.root.resolve() != self.root.absolute():
             raise reject("UPLOAD_STORAGE_UNAVAILABLE", 503)
-        return self.root / f"{uuid4().hex}.pdf"
+        if kind not in ('pdf','docx','pptx','odt','txt','md'):
+            raise reject('DOCUMENT_FORMAT_UNSUPPORTED', 415)
+        return self.root / f"{uuid4().hex}.{kind}"
 
 
 def file_digest(path):
     with path.open("rb") as file:
-        if file.read(5) != b"%PDF-":
+        if path.suffix.lower() == ".pdf" and file.read(5) != b"%PDF-":
             raise reject("INVALID_PDF")
         file.seek(0)
         return sha256(file.read(MAX_BYTES + 1)).hexdigest()

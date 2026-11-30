@@ -51,6 +51,10 @@ class OperationError(Exception):
     """Safe operator message, without connection strings or private document data."""
 
 
+class OperationBusy(OperationError):
+    """Another process owns the workspace operation lock."""
+
+
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -99,8 +103,11 @@ def operation_lock(root=None):
 
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise OperationError(
-                "Another local startup or recovery operation is active."
+            raise OperationBusy(
+                "Another local startup or recovery operation is active. "
+                "Use the existing website, or press Ctrl+C in its original launcher "
+                "before restarting. Let backup/recovery finish. "
+                "Do not delete data/operator.lock. See docs/local-development.md."
             ) from None
         try:
             yield
@@ -187,16 +194,51 @@ def assert_ports_free(settings):
         (settings.api_host, settings.api_port),
         (front.hostname, front.port),
     ):
-        family = socket.AF_INET6 if ":" in host else socket.AF_INET
-        with socket.socket(family) as probe:
-            if sys.platform == "win32":
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            try:
-                probe.bind((host, port))
-            except OSError:
-                raise OperationError(
-                    "A frontend/API port is occupied. Stop the existing application first."
-                ) from None
+        # localhost can resolve to both IPv4 and IPv6. Node/Vite may choose
+        # ::1 even when Python's old AF_INET probe found 127.0.0.1 free.
+        try:
+            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            raise OperationError(f"Could not resolve local service address {host}:{port}.") from None
+        checked = set()
+        for family, kind, protocol, _, address in addresses:
+            if (family, address) in checked:
+                continue
+            checked.add((family, address))
+            with socket.socket(family, kind, protocol) as probe:
+                if sys.platform == "win32":
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                try:
+                    probe.bind(address)
+                except OSError:
+                    raise OperationError(
+                        f"Port {port} is occupied at {address[0]}. "
+                        "Stop the existing application in its original window before restarting. "
+                        "No existing process was stopped."
+                    ) from None
+
+
+def wait_for_service(process, opener, url, timeout, accepts, label, log_path):
+    deadline = time.monotonic() + timeout
+    while True:
+        code = process.poll()
+        if code is not None:
+            raise OperationError(f"{label} exited with code {code}. See {log_path}.")
+        ready = False
+        try:
+            with opener.open(url, timeout=2) as response:
+                ready = accepts(response)
+        except (OSError, ValueError, KeyError):
+            pass
+        # A response from another listener must not conceal a failed child.
+        code = process.poll()
+        if code is not None:
+            raise OperationError(f"{label} exited with code {code}. See {log_path}.")
+        if ready:
+            return
+        if time.monotonic() >= deadline:
+            raise OperationError(f"{label} did not become ready. See {log_path}.")
+        time.sleep(0.2)
 
 
 def document_rows(conn):
@@ -209,9 +251,9 @@ def inspect_uploads(rows, directory):
     directory = inside(directory, ".")
     expected, missing, corrupt = set(), [], []
     for key, checksum, size in rows:
-        if not re.fullmatch(r"[0-9a-f]{32}\.pdf", key):
+        if not re.fullmatch(r"[0-9a-f]{32}\.(pdf|docx|pptx|odt|txt|md)", key):
             raise OperationError(
-                "Unexpected stored PDF filename; operator inspection required."
+                "Unexpected stored document filename; operator inspection required."
             )
         expected.add(key)
         path = inside(directory, key)
@@ -252,6 +294,8 @@ def doctor(settings):
         "mock"
         if settings.generator_mode == settings.verifier_mode == "mock"
         else "local_ollama" if settings.generator_mode == settings.verifier_mode == "ollama"
+        else "cloud_groq" if settings.generator_mode == settings.verifier_mode == "groq"
+        else "cloud_gemini" if settings.generator_mode == settings.verifier_mode == "gemini"
         else "unsupported_mixed_modes"
     )
     report["free_storage_gib"] = round(shutil.disk_usage(ROOT).free / 1024**3, 2)
@@ -270,7 +314,7 @@ def doctor(settings):
         report["status"] == "ready"
         and report["frontend_build"] == "present"
         and report["node"] == report["vite"] == "present"
-        and report["ai_mode"] in {"mock", "local_ollama"}
+        and report["ai_mode"] in {"mock", "local_ollama", "cloud_gemini","cloud_groq"}
         and report["ports"] == "available"
         and report["embedding_snapshot"] == "verified_files_only"
     )
@@ -331,6 +375,9 @@ def start(settings):
             for k, v in env.items()
             if k.upper()
             not in {
+                "GEMINI_API_KEY",
+                "SMTP_PASSWORD",
+                "GOOGLE_API_KEY",
                 "DATABASE_PASSWORD",
                 "JWT_SECRET",
                 "MCQ_OPERATOR_PASSWORD",
@@ -347,11 +394,14 @@ def start(settings):
         stamp = datetime.now(timezone.utc).strftime(
             "%Y%m%dT%H%M%SZ-"
         ) + secrets.token_hex(3)
+        front_env["LOCAL_STARTUP_ID"] = stamp
+        api_path = log_dir / f"api-{stamp}.log"
+        ui_path = log_dir / f"frontend-{stamp}.log"
         api = ui = None
         opener = build_opener(ProxyHandler({}))
         with (
-            (log_dir / f"api-{stamp}.log").open("x", encoding="utf-8") as api_log,
-            (log_dir / f"frontend-{stamp}.log").open("x", encoding="utf-8") as ui_log,
+            api_path.open("x", encoding="utf-8") as api_log,
+            ui_path.open("x", encoding="utf-8") as ui_log,
         ):
             try:
                 api = subprocess.Popen(
@@ -364,22 +414,10 @@ def start(settings):
                     text=True,
                     creationflags=NO_WINDOW,
                 )
-                deadline = time.monotonic() + 30
-                while True:
-                    try:
-                        with opener.open(
-                            front_env["LOCAL_API_ORIGIN"] + "/api/v1/health/ready",
-                            timeout=3,
-                        ) as response:
-                            if json.load(response)["status"] == "ready":
-                                break
-                    except OSError:
-                        pass
-                    if api.poll() is not None or time.monotonic() >= deadline:
-                        raise OperationError(
-                            "Backend did not become ready; inspect the local API log."
-                        )
-                    time.sleep(0.2)
+                wait_for_service(
+                    api, opener, front_env["LOCAL_API_ORIGIN"] + "/api/v1/health/ready", 30,
+                    lambda response: json.load(response).get("status") == "ready", "Backend", api_path,
+                )
                 ui = subprocess.Popen(
                     [
                         shutil.which("node"),
@@ -397,29 +435,23 @@ def start(settings):
                     stderr=ui_log,
                     creationflags=NO_WINDOW,
                 )
-                deadline = time.monotonic() + 20
-                while True:
-                    try:
-                        with opener.open(
-                            settings.frontend_origin, timeout=2
-                        ) as response:
-                            if response.status == 200:
-                                break
-                    except OSError:
-                        pass
-                    if ui.poll() is not None or time.monotonic() >= deadline:
-                        raise OperationError(
-                            "Frontend did not start; inspect its local log."
-                        )
-                    time.sleep(0.2)
+                wait_for_service(
+                    ui, opener, settings.frontend_origin, 20,
+                    lambda response: response.status == 200
+                        and response.headers.get("X-Adaptive-MCQ-Startup") == stamp,
+                    "Frontend", ui_path,
+                )
+                if api.poll() is not None:
+                    raise OperationError(f"Backend stopped during frontend startup. See {api_path}.")
                 print(
                     f"Ready: {settings.frontend_origin} | {report['ai_mode']} mode | Press Ctrl+C to stop.",
                     flush=True,
                 )
                 while api.poll() is None and ui.poll() is None:
                     time.sleep(0.5)
+                failed, process, log_path = ("Backend", api, api_path) if api.poll() is not None else ("Frontend", ui, ui_path)
                 raise OperationError(
-                    "A child service stopped; both application services have been stopped."
+                    f"{failed} exited with code {process.poll()}; application services stopped. See {log_path}."
                 )
             except KeyboardInterrupt:
                 print(
@@ -723,3 +755,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

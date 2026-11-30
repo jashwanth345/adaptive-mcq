@@ -39,6 +39,7 @@ class UserResponse(BaseModel):
     id: UUID
     email: str
     display_name: str
+    teacher_profile_required: bool = False
     roles: list[Literal["teacher", "student"]]
     created_at: datetime
 

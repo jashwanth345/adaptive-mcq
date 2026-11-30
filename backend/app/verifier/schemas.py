@@ -48,7 +48,7 @@ class Check(BaseModel):
 class Report(BaseModel):
     id: UUID
     version_id: UUID
-    mode: Literal["mock", "ollama"]
+    mode: Literal["mock", "ollama", "gemini", "groq"]
     recommendation: Literal["NOT_EVALUATED", "PASS", "REGENERATE", "REJECT"]
     publication_eligible: Literal[False] = False
     created_at: datetime
@@ -57,7 +57,7 @@ class Report(BaseModel):
     blind_option: int | None
     reason: str
     model: str
-    model_relationship: Literal["not_evaluated", "same_checkpoint", "different_checkpoint"]
+    model_relationship: Literal["not_evaluated", "same_checkpoint", "different_checkpoint", "same_provider_model", "provider_models_unverified"]
     pending: list[str]
 
 
@@ -69,9 +69,9 @@ class History(BaseModel):
 
 
 class Readiness(BaseModel):
-    mode: Literal["mock", "disabled", "ollama"]
+    mode: Literal["mock", "disabled", "ollama", "gemini", "groq"]
     ready: bool
     model: str
     configured_same_model: bool
-    selection_status: Literal["Hardware-validated model selection: pending"]
+    selection_status: Literal["Hardware-validated model selection: pending", "Cloud Gemini configured; quality evaluation pending", "Groq configured"]
     error_code: str | None

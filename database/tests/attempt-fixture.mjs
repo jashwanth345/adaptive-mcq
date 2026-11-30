@@ -1,14 +1,14 @@
 // Disposable synthetic evidence only. Never imported by application code.
 import { randomUUID, createHash } from 'node:crypto';
 
-export async function seedAttemptFixture(db, teacher, passwordHash, documentFixture = null) {
+export async function seedAttemptFixture(db, teacher, passwordHash, documentFixture = null, { studentCount = 1 } = {}) {
   const student = randomUUID(), course = randomUUID();
   await db.query("INSERT INTO mcq.users(id,email,display_name,password_hash) VALUES($1,'attempt.student@example.com','Attempt Student',$2)",[student,passwordHash]);
   await db.query("INSERT INTO mcq.user_roles VALUES($1,'student');",[student]);
   await db.query('INSERT INTO mcq.student_profiles(user_id) VALUES($1)',[student]);
   await db.query("INSERT INTO mcq.courses(id,owner_id,title) VALUES($1,$2,'Synthetic DBMS course')",[course,teacher]);
   const versions=[];
-  for (const [account,count] of [[teacher,3],[student,1]]) {
+  for (const [account,count] of [[teacher,3],[student,studentCount]]) {
     const topic=randomUUID(), material=randomUUID(), document=randomUUID(), chunk=randomUUID(), rows=[];
     await db.query("INSERT INTO mcq.topics(id,owner_id,name) VALUES($1,$2,'DBMS fixture')",[topic,account]);
     await db.query("INSERT INTO mcq.materials(id,owner_id,title) VALUES($1,$2,'Synthetic source')",[material,account]);

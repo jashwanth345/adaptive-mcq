@@ -34,7 +34,7 @@ An Origin header is a browser boundary, not proof of user identity; non-browser 
 
 - Argon2id password hashing, bounded hash concurrency, generic login failures, persistent login/registration throttling and short-lived signed JWTs remain in place.
 - JWT algorithm, issuer, audience, required claims, timestamps and identifiers are validated. Sessions must also be active and unexpired in the database. Roles are read from the database on each protected request.
-- Registration cannot grant a teacher role. Logout, logout-all and password change revoke sessions. The browser holds tokens only in memory and sends them only in Authorization headers to allowlisted same-origin API paths.
+- Registration cannot grant a teacher role. Logout, logout-all and password change revoke sessions. The browser keeps application tokens in tab-scoped sessionStorage to survive reloads, and sends them only in Authorization headers to allowlisted same-origin API paths. Valid sessions renew before expiry; revoked or expired tokens cannot renew. See [browser sessions](browser-sessions.md) for closure/restore and offline limitations.
 - Material, source, question-version, assessment, attempt, feedback and evaluation access is scoped by authenticated identity. SQL parameters are bound; browser-supplied owner IDs never become authority.
 - Classroom publication still requires real eligible evidence. A synthetic fixture used by tests never makes ordinary mock drafts publishable.
 

@@ -17,7 +17,7 @@ async function rejects(sql, code = '23514') {
   assert.ok(caught, 'Expected rejection'); assert.equal(caught.code, code, caught.message);
 }
 const owner = randomUUID(), other = randomUUID(), topic = randomUUID(), material = randomUUID(), document = randomUUID(), chunk = randomUUID();
-async function draft({ mode = 'ollama', type = 'conceptual', blind = 0 } = {}) {
+async function draft({ mode = process.env.TEST_AI_PROVIDER || 'ollama', type = 'conceptual', blind = 0 } = {}) {
   const d = Object.fromEntries(['q','v','job','run','reviewJob','review','core'].map(k => [k,randomUUID()]));
   await exec(`BEGIN;
     INSERT INTO mcq.jobs(id,owner_id,kind,state,idempotency_key) VALUES('${d.job}','${owner}','generate','completed',gen_random_uuid()),('${d.reviewJob}','${owner}','verify','completed',gen_random_uuid());
@@ -27,7 +27,7 @@ async function draft({ mode = 'ollama', type = 'conceptual', blind = 0 } = {}) {
     VALUES('${d.v}','${d.q}','${owner}',1,'${topic}','${d.run}','Synthetic stem ${d.v}','Synthetic explanation',0,'easy','remember','${type}');
     INSERT INTO mcq.options(version_id,ordinal,content) SELECT '${d.v}',n,'Option '||n FROM generate_series(0,3) n;
     INSERT INTO mcq.question_sources VALUES('${d.v}','${chunk}','${owner}','Fixture evidence');
-    INSERT INTO mcq.verifier_reports(id,owner_id,version_id,job_id,mode,recommendation,result) VALUES('${d.review}','${owner}','${d.v}','${d.reviewJob}','${mode}','${mode === 'mock' ? 'NOT_EVALUATED' : 'PASS'}','{"ai_executed":${mode === 'ollama'},"blind_option":${blind}}');
+    INSERT INTO mcq.verifier_reports(id,owner_id,version_id,job_id,mode,recommendation,result) VALUES('${d.review}','${owner}','${d.v}','${d.reviewJob}','${mode}','${mode === 'mock' ? 'NOT_EVALUATED' : 'PASS'}','{"ai_executed":${['ollama', 'gemini'].includes(mode)},"blind_option":${blind}}');
     INSERT INTO mcq.question_verifications(id,version_id,verifier_model,model_digest,prompt_version,policy_version,status,confidence_score,correctness_score,clarity_score,difficulty_score,distractor_score,grounding_score,duplicate_score,blind_option,schema_pass,source_pass,duplicate_pass,math_result,review_required)
     VALUES('${d.core}','${d.v}','fixture','fixture','fixture','fixture','PASS',80,80,80,80,80,80,0,0,true,true,true,'${type === 'numerical' ? 'pass' : 'not_applicable'}',false);
     COMMIT;`);

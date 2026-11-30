@@ -303,7 +303,7 @@ def test_synthetic_publication_failure_rolls_back_and_expiry_blocks_access(
     target = detail["id"]
 
     def fail_after_write(conn, cursor, statement, parameters, context, executemany):
-        if "SELECT mcq.assessment_action" in statement:
+        if "SELECT mcq.assessment_action" in statement or "SELECT mcq.assessment_share_action" in statement:
             raise SQLAlchemyError("Synthetic transaction interruption")
 
     event.listen(app.state.database.engine, "after_cursor_execute", fail_after_write)

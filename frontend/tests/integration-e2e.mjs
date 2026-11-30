@@ -229,7 +229,7 @@ try {
   await student.getByLabel('Feedback comment for question 1', { exact: true }).fill('Synthetic integration report for cross-module quarantine testing.');
   await student.getByRole('form', { name: 'Feedback for question 1', exact: true }).getByRole('button', { name: 'Send feedback', exact: true }).click();
   await expect(student.getByText('Feedback saved. A report does not change your score or automatically confirm an error.', { exact: true })).toBeVisible();
-  await nav(page, 'Feedback review');
+  await nav(page, 'Question issue review');
   await page.getByRole('article').filter({ hasText: '1 unresolved reporters' }).getByRole('link', { name: 'Review reports', exact: true }).click();
   await page.getByLabel('Review action', { exact: true }).selectOption('confirm_defect');
   await page.getByLabel('Decision and follow-up note', { exact: true }).fill('Synthetic confirmed defect for integration testing. Original score must be retained.');

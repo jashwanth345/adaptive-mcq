@@ -174,6 +174,12 @@ def test_mock_edit_history_retries_rejection_and_isolation(request, tmp_path):
 
 def synthetic_ai_draft(client, app, tokens, tmp_path, monkeypatch):
     from backend.app.generator.mock import generate_mock
+    from types import SimpleNamespace
+    # All inference is stubbed in this workflow fixture. Do not require a
+    # downloaded Ollama tokenizer to exercise attempts/feedback database rules.
+    monkeypatch.setattr("backend.app.generator.prompt.tokenizer", lambda: SimpleNamespace(
+        encode=lambda value, **kwargs: SimpleNamespace(ids=range(len(value)))
+    ))
 
     app.state.materials.root = tmp_path / "uploads"
     app.state.rag.encoder = FakeEncoder()

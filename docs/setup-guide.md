@@ -13,7 +13,7 @@ Project folder: `C:\Users\user\Documents\Codex\2026-10-05\important-additional-t
 5. Follow the [user guide](user-guide.md). A new database correctly shows empty courses, materials, assessments and analytics.
 6. Stop the website with **Ctrl+C** in its terminal. Then run [Stop-Database.cmd](../Stop-Database.cmd) if you also want to stop the project database. Stopping does not delete saved work.
 
-Refreshing or closing a page requires signing in again because browser tokens are held only in memory. Saved server records remain. Save attempt progress before leaving a page.
+Refreshing the same tab restores its validated sign-in. Valid sessions renew automatically while the tab stays connected. Closing a tab normally clears its sign-in; use Sign out for guaranteed logout, because browser tab restore can recover tab storage. Save attempt progress before leaving a page. See [browser sessions](browser-sessions.md).
 
 | Local component | Address / storage |
 |---|---|

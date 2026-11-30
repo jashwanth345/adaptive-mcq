@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import text
 
 from .assessments import Command
@@ -62,6 +62,8 @@ def checked(data):
             "FEEDBACK_KEY_CONFLICT": 409,
             "FEEDBACK_CONFIRMED": 409,
             "FEEDBACK_INVALID": 422,
+            "TEST_FEEDBACK_NOT_READY": 409,
+            "TEST_FEEDBACK_ALREADY_SAVED": 409,
         }
         raise AuthError(statuses.get(code, 503), code, "Feedback action unavailable.")
     return data
@@ -176,3 +178,49 @@ def detail(
 @router.post("/feedback/reviews/{version_id}/decisions")
 def decide(version_id: UUID, payload: Decision, principal: Owner, request: Request):
     return change(request, principal.user["id"], version_id, payload, payload.action)
+
+
+Rating = Annotated[int, Field(strict=True, ge=1, le=5)]
+Suggestion = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500, pattern=r"^[^\x00]*$")]
+
+
+class TestRatings(BaseModel):
+    model_config = {"extra": "forbid"}
+    question_quality: Rating
+    explanation_clarity: Rating
+    source_relevance: Rating
+    difficulty_fit: Rating
+    ease_of_use: Rating
+    overall: Rating
+
+
+class TestSuggestions(BaseModel):
+    model_config = {"extra": "forbid"}
+    question_quality: Suggestion = ""
+    explanation_clarity: Suggestion = ""
+    source_relevance: Suggestion = ""
+    difficulty_fit: Suggestion = ""
+    ease_of_use: Suggestion = ""
+    overall: Suggestion = ""
+
+
+class TestSurvey(Command):
+    ratings: TestRatings
+    suggestions: TestSuggestions = Field(default_factory=TestSuggestions)
+
+
+@router.get("/student/test-feedback")
+def test_feedback_history(principal: Student, request: Request):
+    return execute(request, "SELECT mcq.test_feedback_list(:account)", account=principal.user["id"])
+
+
+@router.get("/student/attempts/{attempt_id}/test-feedback")
+def test_feedback_state(attempt_id: UUID, principal: Student, request: Request):
+    return execute(request, "SELECT mcq.test_feedback_action(:account,:target,NULL,NULL)", account=principal.user["id"], target=attempt_id)
+
+
+@router.post("/student/attempts/{attempt_id}/test-feedback")
+def submit_test_feedback(attempt_id: UUID, payload: TestSurvey, principal: Student, request: Request):
+    return execute(request, "SELECT mcq.test_feedback_action(:account,:target,:key,CAST(:body AS jsonb))",
+        account=principal.user["id"], target=attempt_id, key=payload.idempotency_key,
+        body=json.dumps(payload.model_dump(mode="json", exclude={"idempotency_key"})))

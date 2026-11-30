@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1024, le=65535)
     frontend_origin: str = "http://localhost:5173"
+    google_client_id: str = Field(default="", max_length=200, pattern=r"^(?:[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com)?$")
+    smtp_host: str = Field(default="", max_length=253, pattern=r"^[A-Za-z0-9.-]*$")
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = Field(default="", max_length=254)
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = Field(default="", max_length=254)
+    smtp_security: Literal["starttls", "ssl"] = "starttls"
     database_host: str = "127.0.0.1"
     database_port: int = Field(default=5432, ge=1, le=65535)
     database_name: str = Field(default="adaptive_mcq", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -54,10 +61,18 @@ class Settings(BaseSettings):
     local_only: bool = True
     ollama_base_url: str = "http://127.0.0.1:11434"
     model_selection_status: Literal["pending_hardware_validation"] = "pending_hardware_validation"
-    generator_mode: Literal["mock", "disabled", "ollama"] = "mock"
-    verifier_mode: Literal["mock", "disabled", "ollama"] = "mock"
+    generator_mode: Literal["mock", "disabled", "ollama", "gemini", "groq"] = "mock"
+    verifier_mode: Literal["mock", "disabled", "ollama", "gemini", "groq"] = "mock"
     generator_model: str = "qwen2.5:0.5b-instruct-q4_K_M"
     verifier_model: str = "qwen2.5:0.5b-instruct-q4_K_M"
+    groq_api_key: SecretStr = SecretStr("")
+    groq_requests_per_minute: int = Field(default=24, ge=1, le=30)
+    gemini_api_key: SecretStr = SecretStr("")
+    serper_api_key: SecretStr = SecretStr("")
+    gemini_context_tokens: int = Field(default=32768, ge=8192, le=65536)
+    gemini_output_tokens: int = Field(default=4096, ge=1024, le=8192)
+    gemini_timeout_seconds: int = Field(default=90, ge=10, le=120)
+    gemini_requests_per_minute: int = Field(default=12, ge=1, le=300)
     llm_context_tokens: int = Field(default=2048, ge=512, le=8192)
     llm_output_tokens: int = Field(default=512, ge=64, le=2048)
     llm_max_concurrent_jobs: int = Field(default=1, ge=1, le=1)
@@ -73,6 +88,14 @@ class Settings(BaseSettings):
     # These fields describe the separately launched Ollama process, not an API call.
     ollama_host: Literal["127.0.0.1:11434"] = "127.0.0.1:11434"
     ollama_no_cloud: bool = True
+
+    @field_validator("smtp_from", "smtp_username")
+    @classmethod
+    def mail_address(cls, value: str) -> str:
+        if not value:
+            return value
+        from pydantic import EmailStr, TypeAdapter
+        return str(TypeAdapter(EmailStr).validate_python(value))
 
     @field_validator("api_host", "database_host")
     @classmethod
@@ -107,7 +130,7 @@ class Settings(BaseSettings):
             raise ValueError("a nonblank private secret of sufficient length is required")
         return value
 
-    @field_validator("local_only", "ollama_no_cloud")
+    @field_validator("ollama_no_cloud")
     @classmethod
     def enforce_local(cls, value: bool) -> bool:
         if not value:
@@ -122,9 +145,8 @@ class Settings(BaseSettings):
             or "://" in value
             or any(c.isspace() for c in value)
             or "cloud" in value.lower()
-            or "gemini" in value.lower()
         ):
-            raise ValueError("a local model identifier is required")
+            raise ValueError("a plain model identifier is required")
         return value
 
     @field_validator("upload_directory")
@@ -139,6 +161,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def token_budget(self):
+        modes = (self.generator_mode, self.verifier_mode)
+        cloud = bool({"gemini", "groq"}.intersection(modes))
+        if cloud == self.local_only:
+            raise ValueError("Gemini requires LOCAL_ONLY=false; local modes require LOCAL_ONLY=true")
+        for mode, model in ((self.generator_mode, self.generator_model), (self.verifier_mode, self.verifier_model)):
+            if mode == "groq" and model not in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}:
+                raise ValueError("Unsupported Groq model")
+            if mode == "gemini":
+                import re
+                if not re.fullmatch(r"gemini-[a-zA-Z0-9.-]+", model):
+                    raise ValueError("Gemini mode requires a Gemini model identifier")
+            elif "gemini" in model.lower():
+                raise ValueError("Gemini identifiers require Gemini mode")
+        if self.gemini_output_tokens >= self.gemini_context_tokens:
+            raise ValueError("Gemini output budget must leave room for input")
         if self.llm_output_tokens >= self.llm_context_tokens:
             raise ValueError("output budget must leave space for prompt and context")
         return self

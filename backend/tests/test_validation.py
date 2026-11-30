@@ -173,3 +173,25 @@ def test_private_validation_math_preview_idempotency_duplicates_and_rollback(
                 "SELECT has_table_privilege(current_user,'mcq.validation_reports','UPDATE,DELETE')"
             )
         ).scalar_one()
+
+
+@pytest.mark.parametrize("stem", [
+    "What is the objective of Phase 1 in this project?",
+    "Which models are integrated during phase 3?",
+    "How does Phase 2 prepare input for Phase 3?",
+    "What is described in Section 2.1?",
+])
+def test_numbered_conceptual_labels_are_not_math(stem):
+    assert check_math(stem, [], 0, "conceptual")["status"] == "not_applicable"
+
+
+@pytest.mark.parametrize("stem", [
+    "Phase 1 has 5 tasks and Phase 2 has 3. How many tasks are there?",
+    "What is Phase 3 plus Phase 2?",
+    "Calculate the average for Phase 1.",
+    "What is the difference between Phase 3 and Phase 1?",
+    "Find 3 + 2 in Phase 1.",
+    "How many are 2 plus 2?",
+])
+def test_math_inside_numbered_labels_stays_blocked(stem):
+    assert check_math(stem, [], 0, "conceptual")["status"] == "unsupported"

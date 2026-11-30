@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from ..auth.security import AuthError
+from ..generator.concurrency import cloud_work_slots
 from ..generator.schemas import Candidate
 from .client import PROMPT_VERSION, LocalVerifier, fail
 
@@ -27,11 +28,11 @@ class VerifierService:
             "mode": self.settings.verifier_mode,
             "ready": self.settings.verifier_mode == "mock",
             "model": self.settings.verifier_model,
-            "configured_same_model": self.settings.verifier_model == self.settings.generator_model,
-            "selection_status": "Hardware-validated model selection: pending",
+            "configured_same_model": self.settings.verifier_model == self.settings.generator_model or (self.settings.verifier_mode == self.settings.generator_mode in {"gemini", "groq"} and {self.settings.generator_model, self.settings.verifier_model} <= {"gemini-3.7-flash", "gemini-3.8-flash"}),
+            "selection_status": "Groq configured" if self.settings.verifier_mode == "groq" else "Cloud Gemini configured; quality evaluation pending" if self.settings.verifier_mode in {"gemini", "groq"} else "Hardware-validated model selection: pending",
             "error_code": None,
         }
-        if self.settings.verifier_mode == "ollama":
+        if self.settings.verifier_mode in {"ollama", "gemini", "groq"}:
             try:
                 self.client.inspect()
                 result["ready"] = True
@@ -138,7 +139,7 @@ class VerifierService:
         mode = self.settings.verifier_mode
         if mode == "disabled":
             raise fail("VERIFIER_DISABLED")
-        if mode == "ollama" and draft["mode"] == "mock":
+        if mode in {"ollama", "gemini", "groq"} and draft["mode"] == "mock":
             raise fail("VERIFIER_TEST_DRAFT", 409)
         fingerprint = sha256(
             f"{version}|{mode}|{self.settings.verifier_model}|{POLICY_VERSION}".encode()
@@ -147,7 +148,8 @@ class VerifierService:
             existing = self.existing(session, owner, payload.idempotency_key, fingerprint)
         if existing:
             return existing
-        if not self.rag.gate.acquire(blocking=False):
+        work_gate = cloud_work_slots if mode in {"gemini", "groq"} else self.rag.gate
+        if not work_gate.acquire(blocking=False):
             raise fail("VERIFIER_BUSY", 409)
         try:
             checks, source = self.source_checks(owner, draft)
@@ -162,7 +164,7 @@ class VerifierService:
                 "model_relationship": "not_evaluated",
                 "pending": PENDING,
                 "policy_version": POLICY_VERSION,
-                "prompt_version": PROMPT_VERSION,
+                "prompt_version": f"blind-then-critique-{mode}-v1" if mode in {"gemini", "groq"} else PROMPT_VERSION,
                 "source_excerpt_sha256": draft["source"]["excerpt_sha256"],
             }
             if mode == "mock":
@@ -223,6 +225,12 @@ class VerifierService:
                     if digest == source["model_digest"].removeprefix("sha256:")
                     else "different_checkpoint"
                 )
+                if mode in {"gemini", "groq"} or source["settings"].get("mode") in {"gemini", "groq"}:
+                    relationship = "same_provider_model" if (
+                        mode == source["settings"].get("mode") in {"gemini", "groq"}
+                        and evidence["blind"].get("resolved_model")
+                        and evidence["blind"].get("resolved_model") == source["settings"].get("resolved_model")
+                    ) else "provider_models_unverified"
                 result.update(
                     ai_executed=True,
                     blind_option=blind.selected_option,
@@ -277,7 +285,7 @@ class VerifierService:
                 saved = self.serialize(row)
             return saved
         finally:
-            self.rag.gate.release()
+            work_gate.release()
 
     def history(self, owner, version, offset, limit):
         self.generator.get(owner, version)

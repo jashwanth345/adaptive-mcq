@@ -12,7 +12,9 @@ export default defineConfig(({ mode }) => {
     // React development refresh injects inline code; the built preview has the
     // strict script policy. Neither server permits cross-origin asset reads.
     server: { host: 'localhost', port: 5173, strictPort: true, proxy, cors: false, headers: browserHeaders },
-    preview: { host: 'localhost', port: 5173, strictPort: true, proxy, cors: false, headers: previewHeaders },
+    preview: { host: 'localhost', port: 5173, strictPort: true, proxy, cors: false, headers: { ...previewHeaders,
+      ...(process.env.LOCAL_STARTUP_ID ? { 'X-Adaptive-MCQ-Startup': process.env.LOCAL_STARTUP_ID } : {}),
+    } },
     test: { environment: 'jsdom', setupFiles: './tests/setup.ts', include: ['tests/**/*.test.{ts,tsx}'], maxWorkers: 1 },
   };
 });

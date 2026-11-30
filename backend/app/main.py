@@ -24,6 +24,8 @@ from .evaluation import router as evaluation_router
 from .feedback import router as feedback_router
 from .generator.routes import router as generator_router
 from .generator.service import GeneratorService
+from .generator.web_sources import WebResearchService
+from .generator.wikipedia import WikipediaService
 from .materials.routes import router as material_router
 from .materials.service import MaterialService
 from .middleware import RequestMiddleware
@@ -72,6 +74,8 @@ def create_app(settings: Settings | None = None, *, database_factory=Database) -
             )
             app.state.rag = RagService(database, settings)
             app.state.generator = GeneratorService(database, settings, app.state.rag)
+            app.state.web_research = WebResearchService(settings, app.state.materials)
+            app.state.wikipedia = WikipediaService(app.state.materials)
             app.state.verifier = VerifierService(
                 database, settings, app.state.generator, app.state.rag
             )
@@ -80,6 +84,14 @@ def create_app(settings: Settings | None = None, *, database_factory=Database) -
             )
             yield
         finally:
+            # Cloud adapters keep warm HTTP connections for multi-question runs.
+            # Close them when the backend stops so shutdown releases sockets cleanly.
+            for service in (getattr(app.state, "generator", None), getattr(app.state, "verifier", None)):
+                client = getattr(service, "client", None)
+                transport = getattr(client, "transport", client)
+                close = getattr(transport, "close", None)
+                if callable(close):
+                    close()
             database.close()
 
     app = FastAPI(
@@ -100,7 +112,7 @@ def create_app(settings: Settings | None = None, *, database_factory=Database) -
         allow_credentials=False,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "Authorization"],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
     app.add_middleware(RequestMiddleware, allowed_origin=settings.frontend_origin)
     router = APIRouter(prefix="/api/v1/health", tags=["Health"])
