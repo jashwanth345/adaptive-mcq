@@ -33,3 +33,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-width: 560px) { .welcome-panel { grid-template-columns: 1fr; padding: 25px; }.learning-art { display: none; }.feature-grid { grid-template-columns: 1fr; gap: 12px; }.feature-card { padding: 21px; }.feature-top { margin-bottom: 16px; }.feature-card p { font-size: 13px; }.feature-card h3 { font-size: 16px; }.foundation-note { padding: 18px; gap: 13px; align-items: flex-start; }.foundation-note .feature-icon { display: none; }.foundation-note p { font-size: 12px; }.auth-top > span:first-child { font-size: 10px; }.auth-main { padding: 24px; }.auth-card h1 { font-size: 31px; }.auth-footer { font-size: 9px; }.auth-card .eyebrow { font-size: 10px; }.section-heading h2 { font-size: 18px; }.panel { padding: 22px; } }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 
+
+.forgot-password { text-align: right; margin: -4px 0 20px; font-size: 13px; }
+.auth-separator { display: flex; align-items: center; gap: 14px; color: #718096; font-size: 12px; margin: 22px 0; }
+.auth-separator::before,.auth-separator::after { content: ''; flex: 1; border-top: 1px solid #e2e8f0; }
+.google-signin > div:first-of-type { display: flex; justify-content: center; }
+.recovery-layout { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #f7f8ff; }
+.recovery-layout .auth-card { max-width: 450px; background: white; padding: 32px; border: 1px solid #dce2f4; border-radius: 16px; }
+.recovery-layout h1 { margin-top: 24px; }

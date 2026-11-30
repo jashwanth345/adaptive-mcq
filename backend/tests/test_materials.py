@@ -142,7 +142,7 @@ def test_pdf_library_privacy_duplicates_limits_and_failure_cleanup(request, tmp_
     assert len(list(service.root.glob("*.pdf"))) == 1
     for body, mime, code, status in [
         (b"bad", "application/pdf", "INVALID_PDF", 422),
-        (content, "text/plain", "PDF_REQUIRED", 415),
+        (content, "text/plain", "INVALID_DOCUMENT", 422),
         (b"%PDF-" + b"x" * MAX_BYTES, "application/pdf", "PDF_TOO_LARGE", 413),
         (pdf_bytes(("",)), "application/pdf", "PDF_NO_TEXT", 422),
     ]:

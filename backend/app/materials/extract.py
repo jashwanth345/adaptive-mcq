@@ -44,6 +44,12 @@ def text_chunks(text, number):
 
 
 def extract(path, ocr_dir=None):
+    if Path(path).suffix.lower() != '.pdf':
+        if __package__:
+            from .formats import extract_document
+        else:
+            from formats import extract_document
+        return extract_document(path)
     try:
         with pymupdf.open(path) as document:
             if not document.is_pdf:
@@ -86,6 +92,8 @@ def extract(path, ocr_dir=None):
 
 
 if __name__ == "__main__":
+    # Keep the same rejection type when the format adapter imports this worker.
+    sys.modules.setdefault('extract', sys.modules[__name__])
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     try:

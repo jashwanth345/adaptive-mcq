@@ -16,6 +16,7 @@ class Material(BaseModel):
     id: UUID
     title: str
     created_at: datetime
+    source_format: str = "pdf"
     page_count: int
     byte_size: int
     chunk_count: int

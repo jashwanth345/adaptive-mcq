@@ -165,7 +165,7 @@ class RagService:
         finally:
             self.gate.release()
 
-    def search(self, owner, payload):
+    def search(self, owner, payload, *, source_position=None):
         for material in payload.material_ids:
             status = self.status(owner, material)
             if status["state"] != "ready":
@@ -184,7 +184,10 @@ class RagService:
             with self.database.session() as session:
                 model = self.model_id(session)
                 query = text("""
+                    WITH scored AS (
                     SELECT c.id AS chunk_id,c.document_id,d.material_id,m.title,c.page_start,c.page_end,
+                           c.ordinal,(SELECT count(*) FROM mcq.chunks all_chunks
+                             WHERE all_chunks.document_id=c.document_id AND all_chunks.owner_id=c.owner_id) AS material_chunks,
                            c.content,c.content_sha256,1-(e.embedding <=> CAST(:vector AS public.vector)) AS similarity
                     FROM mcq.embeddings e JOIN mcq.chunks c ON c.id=e.chunk_id AND c.owner_id=e.owner_id
                     JOIN mcq.documents d ON d.id=c.document_id AND d.owner_id=c.owner_id
@@ -192,7 +195,12 @@ class RagService:
                     WHERE e.owner_id=:owner AND e.model_id=:model AND m.id IN :materials
                     AND NOT m.archived AND d.version=1
                     AND 1-(e.embedding <=> CAST(:vector AS public.vector)) >= :threshold
-                    ORDER BY e.embedding <=> CAST(:vector AS public.vector),c.id LIMIT :limit
+                    )
+                    SELECT * FROM scored
+                    ORDER BY CASE WHEN CAST(:position AS double precision) IS NULL THEN -similarity
+                         ELSE ABS(ordinal::double precision / GREATEST(material_chunks,1) - CAST(:position AS double precision)) END,
+                         similarity DESC,chunk_id
+                    LIMIT :limit
                 """).bindparams(bindparam("materials", expanding=True))
                 rows = (
                     session.execute(
@@ -203,6 +211,7 @@ class RagService:
                             "vector": json.dumps(vector),
                             "materials": payload.material_ids,
                             "threshold": self.settings.rag_min_similarity,
+                            "position": source_position,
                             "limit": self.settings.rag_top_k * 8,
                         },
                     )

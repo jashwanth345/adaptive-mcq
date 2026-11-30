@@ -15,6 +15,60 @@ const learning = { policy: { version: 'bounded-performance-v1', minimum_evidence
 beforeEach(() => { call.mockClear(); current = structuredClone(base); roles = ['student']; call.mockImplementation(async () => current); });
 function mount(profile = false) { return render(<MemoryRouter initialEntries={[`/attempts/${id}`]}><Routes><Route path="/attempts/:attemptId" element={profile ? <Learning /> : <Attempt />} /></Routes></MemoryRouter>); }
 
+it('submits all fifteen private exam answers in one click and reveals score and explanations afterward', async () => {
+  current={...base,kind:'practice',title:'Personal exam',items:Array.from({length:15},(_,i)=>({...base.items[0],position:i+1,version_id:`v-${i}`,stem:`Question ${i+1}`,selected_option:i===14?null:i===0?1:0}))};
+  call.mockImplementation(async (path,options) => {
+    if(path.endsWith('/test-feedback')) return options?.body
+      ? {required:true,submitted:true,ratings:options.body.ratings,suggestions:options.body.suggestions}
+      : {required:true,submitted:false,ratings:null,suggestions:null};
+    if(path.endsWith('/save')) {
+      expect(options.body.answers).toHaveLength(15);
+      current={...current,revision:2,items:current.items.map((item,i)=>({...item,...options.body.answers[i]}))};
+    }
+    if(path.endsWith('/submit')) {
+      expect(options.body.revision).toBe(2);
+      current={...current,state:'submitted',results_released:true,result:{awarded_points:14,possible_points:15,item_count:15},items:current.items.map(item=>({...item,correct_option:0,is_correct:item.selected_option===0,explanation:`Explanation for ${item.position}: the source states that normalization reduces redundancy.`,source_quotes:['Normalization reduces redundant data.']}))};
+    }
+    return current;
+  });
+  mount(); await screen.findByText('Question 1');
+  expect(screen.getByRole('button',{name:'Submit exam'})).toBeDisabled();
+  expect(screen.queryByText(/Why this answer is correct/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button',{name:'Question 15'}));
+  await userEvent.click(screen.getByRole('radio',{name:/Normalization/}));
+  await userEvent.click(screen.getByRole('button',{name:'Submit exam'}));
+  await screen.findByRole('heading',{name:'Exam results'});
+  expect(screen.getByText('14 / 15')).toBeVisible();
+  expect(screen.getByText('14 correct · 1 incorrect · 15 questions')).toBeVisible();
+  expect(screen.getAllByRole('heading',{name:'Why this answer is correct'})).toHaveLength(15);
+  expect(screen.getByText(/Explanation for 15:/)).toBeVisible();
+  expect(await screen.findByRole('form',{name:'Rate your completed test'})).toBeVisible();
+  expect(screen.queryByRole('link',{name:'View topic progress and next practice'})).not.toBeInTheDocument();
+  for (const label of ['Question quality','Explanation clarity','Relevance to your material','Difficulty fit','Ease of use','Overall experience']) {
+    await userEvent.click(screen.getByRole('radio',{name:`${label}: 4 — Good`}));
+  }
+  await userEvent.click(screen.getByRole('button',{name:'Submit test feedback'}));
+  expect(await screen.findByRole('link',{name:'View topic progress and next practice'})).toBeVisible();
+  expect(screen.getByText('14 / 15')).toBeVisible();
+  expect(call.mock.calls.filter(([path])=>path.endsWith('/save'))).toHaveLength(1);
+  expect(call.mock.calls.filter(([path])=>path.endsWith('/submit'))).toHaveLength(1);
+});
+
+it('keeps private exam answers and never submits if the automatic save fails', async () => {
+  current={...base,kind:'practice'}; const keys:string[]=[];
+  call.mockImplementation(async(path,options)=>{
+    if(path.endsWith('/save')) {keys.push(options.body.idempotency_key);throw new ApiError(0,'UNREACHABLE');}
+    return current;
+  });
+  mount();await screen.findByText('Which process reduces redundancy?');
+  await userEvent.click(screen.getByRole('radio',{name:/Normalization/}));
+  await userEvent.click(screen.getByRole('button',{name:'Submit exam'}));await screen.findByRole('alert');
+  expect(screen.getByRole('radio',{name:/Normalization/})).toBeChecked();
+  await userEvent.click(screen.getByRole('button',{name:'Submit exam'}));
+  await waitFor(()=>expect(keys).toHaveLength(2));expect(keys[0]).toBe(keys[1]);
+  expect(call.mock.calls.some(([path])=>path.endsWith('/submit'))).toBe(false);
+});
+
 it('saves choices and flags before enabling explicit submission', async () => {
   call.mockImplementation(async (_path, options) => { if (options?.body?.answers) current = { ...current, revision: 2, items: current.items.map((item, i) => ({ ...item, ...options.body.answers[i] })) }; return current; });
   mount(); await screen.findByText('Which process reduces redundancy?');
@@ -63,14 +117,14 @@ it('renders released stored scores and mapped solutions', async () => {
 
 it('asks the server to finalize an expired attempt and disables answers', async () => {
   let calls = 0; current.deadline = new Date(Date.now() - 10000).toISOString();
-  call.mockImplementation(async () => ++calls === 1 ? current : { ...current, state: 'expired', results_released: true, result: { awarded_points: 0, possible_points: 1, item_count: 1 } });
+  call.mockImplementation(async path => path.endsWith('/test-feedback') ? {required:true,submitted:false,ratings:null,suggestions:null} : ++calls === 1 ? current : { ...current, state: 'expired', results_released: true, result: { awarded_points: 0, possible_points: 1, item_count: 1 } });
   mount(); expect(await screen.findByRole('heading', { name: 'Time limit reached' })).toBeInTheDocument(); expect(calls).toBe(2);
 });
 
 it('shows an honest empty learning profile and no unsafe practice action', async () => {
   call.mockResolvedValue(learning); mount(true);
   expect(await screen.findByRole('heading', { name: 'Insufficient evidence' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Start suggested practice' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Start suggested practice (1 question)' })).not.toBeInTheDocument();
   expect(screen.queryByText(/\d+%/)).not.toBeInTheDocument();
 });
 

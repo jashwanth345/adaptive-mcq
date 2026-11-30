@@ -23,10 +23,10 @@ it('explains deduplicated feedback without claiming a new report',async()=>{
  call.mockResolvedValue({duplicate:true});mount('report');await userEvent.click(screen.getByText('Report or rate question 1'));await userEvent.click(screen.getByRole('button',{name:'Send feedback'}));expect(await screen.findByText(/original report is preserved/)).toBeVisible();
 });
 it('shows honest empty history and blocks teacher history access',async()=>{
- call.mockResolvedValue({items:[],total:0});const page=mount('history');expect(await screen.findByText('No feedback yet')).toBeVisible();page.unmount();call.mockClear();user={roles:['teacher']};mount('history');expect(screen.getByText('Student access required')).toBeVisible();expect(call).not.toHaveBeenCalled();
+ call.mockResolvedValue({items:[],total:0});const page=mount('history');expect(await screen.findByText('No test surveys submitted yet.')).toBeVisible();expect(screen.queryByText('No feedback yet')).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'Next page'})).not.toBeInTheDocument();page.unmount();call.mockClear();user={roles:['teacher']};mount('history');expect(screen.getByText('Student access required')).toBeVisible();expect(call).not.toHaveBeenCalled();
 });
 it('shows denominators and configurable priority without claiming accuracy',async()=>{
- call.mockResolvedValue({items:[base],total:1,policy:{minimum_reporters:3,report_ratio:.2}});mount('queue');expect(await screen.findByText(/2 unresolved reporters \/ 5 exposed students/)).toBeVisible();expect(screen.getByText(/Counts are not an accuracy measure/)).toBeVisible();expect(screen.getByRole('link',{name:'Review reports'})).toHaveAttribute('href',`/feedback-review/${id}`);
+ call.mockResolvedValue({items:[base],total:1,policy:{minimum_reporters:3,report_ratio:.2}});mount('queue');expect(await screen.findByText(/2 unresolved reporters \/ 5 exposed students/)).toBeVisible();await userEvent.click(screen.getByText('How review priority works'));expect(screen.getByText(/Counts are not an accuracy measure/)).toBeVisible();expect(screen.getByRole('link',{name:'Review reports'})).toHaveAttribute('href',`/feedback-review/${id}`);
 });
 it('requires explicit quarantine confirmation and sends the current revision',async()=>{
  user={roles:['teacher']};call.mockImplementation(async(_path,options)=>options?.body?{}:detail);mount('detail');await screen.findByText('Synthetic reported question');await userEvent.selectOptions(screen.getByLabelText('Review action'),'confirm_defect');await userEvent.type(screen.getByLabelText('Decision and follow-up note'),'Source contradicts the key');expect(screen.getByRole('button',{name:'Save review decision'})).toBeDisabled();await userEvent.click(screen.getByRole('checkbox'));await userEvent.click(screen.getByRole('button',{name:'Save review decision'}));expect(await screen.findByText(/Review decision saved/)).toBeVisible();expect(call).toHaveBeenCalledWith(`/feedback/reviews/${id}/decisions`,expect.objectContaining({body:expect.objectContaining({revision:1,action:'confirm_defect'})}));
@@ -36,4 +36,20 @@ it('allows score-review acknowledgement without pretending to regrade or restore
 });
 it('keeps failed decisions visible with no success claim',async()=>{
  call.mockImplementation(async(_path,options)=>{if(options?.body)throw new ApiError(409,'FEEDBACK_STALE');return detail;});mount('detail');await screen.findByText('Synthetic reported question');await userEvent.type(screen.getByLabelText('Decision and follow-up note'),'Check source again');await userEvent.click(screen.getByRole('button',{name:'Save review decision'}));expect(await screen.findByRole('alert')).toHaveTextContent('New feedback');expect(screen.getByLabelText('Decision and follow-up note')).toHaveValue('Check source again');expect(screen.queryByText(/Review decision saved/)).not.toBeInTheDocument();
+});
+
+it('shows saved test ratings without an unrelated no-feedback message or empty report paging',async()=>{
+ call.mockImplementation(async(path)=>path==='/student/test-feedback'?{pending:[],items:[{attempt_id:id,title:'Personal practice - 15 questions',ratings:{overall:5},created_at:'2026-10-27T16:44:59Z'}]}:{items:[],total:0});
+ mount('history');await screen.findByText('Personal practice - 15 questions');
+ expect(screen.getByRole('link',{name:'View saved ratings and suggestions'})).toHaveAttribute('href',`/attempts/${id}`);
+ expect(screen.queryByText('No feedback yet')).not.toBeInTheDocument();
+ expect(screen.queryByText('There are no reports saved for your account.')).not.toBeInTheDocument();
+ expect(screen.queryByText(/0 records/)).not.toBeInTheDocument();
+});
+it('explains the purpose of an empty question review queue without priority rules or paging',async()=>{
+ call.mockResolvedValue({items:[],total:0,policy:{minimum_reporters:3,report_ratio:.2}});mount('queue');
+ await screen.findByText('No question issues to review');
+ expect(screen.getByRole('heading',{name:'Question issue review'})).toBeVisible();
+ expect(screen.queryByText('How review priority works')).not.toBeInTheDocument();
+ expect(screen.queryByRole('button',{name:'Next page'})).not.toBeInTheDocument();
 });

@@ -53,15 +53,20 @@ def test_embedding_low_memory_does_not_launch_worker(monkeypatch):
 def test_teacher_signup_login_ownership_and_no_student_promotion(request):
     client, app, ids, tokens = request.getfixturevalue("students")
     data = {"email": "new-teacher@example.com", "display_name": "Teacher fixture", "password": "Teacher fixture 42!"}
+    from backend.tests.teacher_invite_fixtures import teacher_proof
+    data['teacher_proof'] = teacher_proof(app.state.database)
     response = client.post('/api/v1/auth/register-teacher', json=data)
     assert response.status_code == 201, response.text
     assert response.json()['roles'] == ['teacher']
     login = client.post('/api/v1/auth/login', json={k: data[k] for k in ('email', 'password')})
     assert login.status_code == 200
     headers = {'Authorization': 'Bearer ' + login.json()['access_token']}
+    assert client.get('/api/v1/teacher/dashboard', headers=headers).status_code == 403
+    assert client.post('/api/v1/auth/teacher-profile', headers=headers, json=teacher_proof()).status_code == 200
     assert client.get('/api/v1/teacher/dashboard', headers=headers).status_code == 200
     assert client.get('/api/v1/roles/student', headers=headers).status_code == 403
     assert client.get('/api/v1/teacher/dashboard', headers=tokens[0]).status_code == 403
+    data['teacher_proof'] = teacher_proof(app.state.database)
     conflict = client.post('/api/v1/auth/register-teacher', json={**data, 'email': 'student0@example.com'})
     assert conflict.status_code == 409
     assert client.get('/api/v1/auth/me', headers=tokens[0]).json()['roles'] == ['student']

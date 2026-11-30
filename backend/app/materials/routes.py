@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from ..auth.routes import current_user
 from ..auth.service import Principal
 from .extract import MAX_BYTES
+from .formats import MIME_FORMATS
 from .schemas import MaterialPage, Preview, Title, Uploaded
 from .service import MaterialService, file_digest, reject
 
@@ -51,18 +52,16 @@ def preview(
     openapi_extra={
         "requestBody": {
             "required": True,
-            "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+            "content": {mime: {"schema": {"type": "string", "format": "binary"}} for mime in MIME_FORMATS},
         }
     },
 )
 async def upload(
     request: Request, principal: User, materials: Service, title: Annotated[Title, Query()]
 ):
-    if (
-        request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        != "application/pdf"
-    ):
-        raise reject("PDF_REQUIRED", 415)
+    kind = MIME_FORMATS.get(request.headers.get("content-type", "").split(";", 1)[0].strip().lower())
+    if kind is None:
+        raise reject("DOCUMENT_FORMAT_UNSUPPORTED", 415)
     if request.headers.get("content-encoding", "identity") != "identity":
         raise reject("PDF_REQUIRED", 415)
     lengths = request.headers.getlist("content-length")
@@ -74,7 +73,7 @@ async def upload(
         raise reject("PDF_BUSY", 409)
     path, retained = None, False
     try:
-        path = materials.new_path()
+        path = materials.new_path(kind)
         size = 0
         try:
             async with asyncio.timeout(15):

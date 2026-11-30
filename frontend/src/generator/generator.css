@@ -4,7 +4,7 @@
 .draft-grid { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:24px; align-items:start; }
 .draft-grid > div { min-width:0; }.draft-grid .panel { margin-bottom:24px; }.draft-grid .notice p { margin:8px 0 0; }
 .draft-settings { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-.draft-grid .field { display:grid; gap:8px; margin:18px 0; font-size:13px; font-weight:600; }
+.draft-grid .field, .exam-builder .field { display:grid; gap:8px; margin:18px 0; font-size:13px; font-weight:600; }
 .draft-preview .draft-stem { font-size:19px; line-height:1.55; }
 .draft-preview .draft-options { list-style-type:upper-alpha; }
 .draft-review { border-top:1px solid #dbe4ee; margin-top:28px; padding-top:28px; }
@@ -20,10 +20,13 @@
 .review-checks span { font-size:12px; color:#546882; }
 .review-result .review-reason,.review-checks p { overflow-wrap:anywhere; }
 .review-result details { font-size:12px; color:#52657b; margin-top:18px; }.review-result summary { cursor:pointer; font-weight:600; }.review-result details ul { list-style:disc; padding-left:20px; margin:12px 0; }
-.draft-grid select { width:100%; padding:12px; border:1px solid #cbd6e2; border-radius:9px; background:#fff; color:#142c45; font:inherit; min-width:0; }
+.draft-grid select, .exam-builder select { width:100%; padding:12px; border:1px solid #cbd6e2; border-radius:9px; background:#fff; color:#142c45; font:inherit; min-width:0; }
 .draft-hardware { border-top:1px solid #e1e7ef; margin-top:20px; padding-top:16px; font-size:.82rem; color:#5c6f86; overflow-wrap:anywhere; }.draft-hardware summary { cursor:pointer; font-weight:600; }.draft-hardware p { margin:10px 0; }
 .draft-item { display:grid; grid-template-columns:1fr auto; gap:5px 12px; width:100%; text-align:left; padding:14px; margin:9px 0; background:#f7f9fc; border:1px solid #e1e7ef; border-radius:10px; color:#253d56; cursor:pointer; }.draft-item strong { overflow-wrap:anywhere; }.draft-item span { grid-column:1; font-size:.79rem; color:#67758b; }.draft-item small { grid-column:2; grid-row:1; color:#67758b; }.draft-item[aria-pressed=true] { border-color:#8475ce; background:#f5f2ff; }
 .draft-stem { font-size:1.2rem; line-height:1.55; margin:22px 0; overflow-wrap:anywhere; }.draft-options { padding-left:28px; }.draft-options li { padding:13px; margin:10px 0; border:1px solid #e0e6ef; border-radius:9px; line-height:1.5; overflow-wrap:anywhere; }.draft-options li.proposed { background:#f5f2ff; border-color:#b5a7e6; }.draft-options small { display:block; color:#68538e; font-size:.74rem; margin-top:8px; }
 .draft-preview > p { color:#526780; line-height:1.6; overflow-wrap:anywhere; }.draft-evidence { background:#f2f8fa; border-left:3px solid #389891; border-radius:8px; padding:20px; margin-top:24px; }.draft-evidence h3 { margin:10px 0; }.draft-evidence blockquote { margin:12px 0; line-height:1.6; overflow-wrap:anywhere; }.draft-evidence p { font-size:.8rem; color:#526780; }
 @media(max-width:1050px) { .draft-grid { grid-template-columns:1fr; } }
 @media(max-width:600px) { .draft-settings { grid-template-columns:1fr; gap:0; }.draft-pipeline { gap:12px; padding:14px; }.draft-pipeline .draft-future { width:100%; margin:0; }.draft-item { grid-template-columns:1fr; }.draft-item small { grid-row:auto; grid-column:1; } }
+.source-mode { display:flex; flex-wrap:wrap; gap:10px 22px; border:1px solid #dbe4ee; border-radius:10px; padding:14px 16px; margin:18px 0; }.source-mode legend { padding:0 6px; font-size:.82rem; font-weight:650; }.source-mode label { display:flex; align-items:center; gap:8px; cursor:pointer; font-size:.88rem; }.source-mode input { accent-color:#5646dd; }
+.web-sources { border:1px solid #dbe4ee; border-radius:10px; padding:16px; margin:18px 0; background:#f8fafc; }.web-sources h3 { margin:0 0 10px; font-size:1rem; }.web-sources ul { margin:0; padding-left:20px; }.web-sources li { margin:8px 0; overflow-wrap:anywhere; }.web-sources a { color:#4338ca; }.web-sources small { display:block; margin-top:10px; color:#526780; }
+.wiki-picker,.wiki-attribution { border:1px solid #dbe4ee; border-radius:10px; padding:16px; margin:16px 0; background:#f8fafc; }.wiki-picker .field { margin-top:0; }.wiki-choice { margin:12px 0; padding:12px; background:#fff; border-left:3px solid #389891; border-radius:6px; }.wiki-choice p { margin:6px 0 12px; color:#526780; line-height:1.55; }.wiki-choice a,.wiki-attribution a { color:#4338ca; }.wiki-attribution h3 { margin:0 0 8px; font-size:1rem; }.wiki-attribution p { margin:6px 0; }.wiki-attribution small { color:#526780; line-height:1.6; }

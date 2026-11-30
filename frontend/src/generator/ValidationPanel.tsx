@@ -45,7 +45,7 @@ export function ValidationPanel({ versionId }: { versionId: string }) {
         <li><div><strong>Duplicate check</strong><span>{selected.duplicates.status}</span></div><p>{selected.duplicates.scanned} other questions checked · {selected.duplicates.match_count} candidate matches.</p><p>{selected.duplicates.detail}</p>{selected.duplicates.matches.map(match => <p key={match.version_id}>{match.kind === 'exact' ? 'Exact normalized match' : 'Similar wording'} · <code>{match.version_id.slice(0, 8)}</code></p>)}</li>
         <li><div><strong>Mathematical check</strong><span>{selected.math.status.replaceAll('_', ' ')}</span></div><p>{selected.math.detail}</p>{selected.math.computed !== null && <p>Exact result: {selected.math.computed}</p>}</li>
       </ul>
-      <p>Classroom release requires teacher approval. Private-practice release is a separate planned workflow. Factual quality, missed paraphrases and model hardware still need evaluation.</p>
+      <p>Classroom release requires teacher approval. Students can start a private practice set from selected saved drafts after all required checks pass. Factual quality, missed paraphrases and model hardware still need evaluation.</p>
     </article>}
     <MathPreview />
   </section>;

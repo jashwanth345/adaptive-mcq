@@ -106,10 +106,10 @@ class ValidationService:
                 math = check_math(
                     draft["stem"], draft["options"], draft["correct_option"], q["question_type"]
                 )
-                real = draft["mode"] == "ollama"
+                real = draft["mode"] in {"ollama", "gemini", "groq"}
                 ai_pass = bool(
                     review
-                    and review["mode"] == "ollama"
+                    and review["mode"] in {"ollama", "gemini", "groq"}
                     and review["recommendation"] == "PASS"
                     and review["result"].get("ai_executed") is True
                     and review["result"].get("blind_option") == draft["correct_option"]

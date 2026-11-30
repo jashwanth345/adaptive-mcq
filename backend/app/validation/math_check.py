@@ -67,9 +67,26 @@ def check_math(stem, options, correct_option, question_type="numerical"):
     match = re.fullmatch(r"\s*(?:Calculate|Evaluate)\s*:\s*(.+?)\s*", stem, re.I)
     if not match:
         # Conservative triage only, never a proof that prose contains no maths.
+        # Numbered document/project labels are identifiers, not quantities.
+        # Strip only the label itself; remaining digits/operators/math words
+        # still trigger the conservative unsupported-maths gate.
+        triage = re.sub(
+            r"\b(?:phase|stage|step|chapter|section|figure|table|page)\s+\d+(?:\.\d+)*\b",
+            "label", stem, flags=re.I,
+        )
+        # In factual questions, years and sports format names identify events.
+        calculation = re.search(
+            r"\d\s*[-−+*/×÷^]\s*\d|\b(?:how (?:many|much|long)|years? (?:apart|between)|"
+            r"elapsed|duration|earlier|later|increase|decrease|subtract|difference)\b",
+            triage, re.I,
+        )
+        if not calculation and re.search(r"\b(?:who|which|where|what|when|why|how)\b", triage, re.I):
+            triage = re.sub(r"\b(?:T20I?|U[-‑–]?19|(?:1[5-9]|20)\d{2}s?)\b", "label", triage, flags=re.I)
+        if not calculation and re.match(r"\s*(?:who|which (?:player|team|batter|bowler))\b", triage, re.I):
+            triage = re.sub(r"\b\d+\s+(runs?|wickets?|centuries|matches)\b", r"record \1", triage, flags=re.I)
         flagged = re.search(
-            r"\d|[=+*/%]|\b(calculate|compute|evaluate|solve|sum|product|percent|average|equation|subtract|multiply|divide)\b",
-            stem,
+            r"\d|[=+*/%]|\b(calculate|compute|evaluate|solve|sum|product|percent|average|equation|subtract|multiply|divide|plus|minus|difference|ratio|total)\b",
+            triage,
             re.I,
         )
         if question_type == "conceptual" and not flagged:

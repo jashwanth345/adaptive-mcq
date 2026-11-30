@@ -8,15 +8,45 @@ from ..auth.security import AuthError
 from ..hardware import snapshot
 from ..rag.schemas import SearchRequest
 from ..rag.service import pack_sources
+from ..generator.concurrency import cloud_work_slots
 from .client import OllamaGenerator, fail
+from .groq import GroqGenerator
+from .gemini import GeminiGenerator
+from .evidence import bind_evidence
 from .mock import generate_mock
-from .prompt import PROMPT_VERSION, build_prompt, tokenizer
+from .prompt import batch_context, PROMPT_VERSION, build_prompt, tokenizer
+
+_QUESTION_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "by", "did", "do", "does", "for", "from",
+    "how", "in", "is", "it", "of", "on", "or", "the", "to", "was", "were", "what",
+    "when", "where", "which", "who", "why", "with",
+}
+
+
+def duplicate_batch_question(stem, answer, previous_rows):
+    def words(value):
+        return {word for word in re.findall(r"\w+", value.casefold()) if word not in _QUESTION_STOPWORDS}
+
+    current_stem, current_answer = words(stem), words(answer)
+    for row in previous_rows:
+        previous_stem = words(row["stem"])
+        shared_stem = len(current_stem & previous_stem)
+        stem_coverage = shared_stem / max(1, min(len(current_stem), len(previous_stem)))
+        stem_jaccard = shared_stem / max(1, len(current_stem | previous_stem))
+        previous_answer = words(row["correct_answer"] or "")
+        answer_shared = len(current_answer & previous_answer)
+        answer_overlap = answer_shared / max(1, min(len(current_answer), len(previous_answer)))
+        answer_jaccard = answer_shared / max(1, len(current_answer | previous_answer))
+        same_answer = answer_overlap >= 0.8 and answer_jaccard >= 0.65
+        if stem_jaccard >= 0.88 or (same_answer and stem_coverage >= 0.72):
+            return True
+    return False
 
 
 class GeneratorService:
     def __init__(self, database, settings, rag):
         self.database, self.settings, self.rag = database, settings, rag
-        self.client = OllamaGenerator(settings)
+        self.client = GroqGenerator(settings) if settings.generator_mode == "groq" else GeminiGenerator(settings) if settings.generator_mode in {"gemini", "groq"} else OllamaGenerator(settings)
 
     def status(self):
         mode = self.settings.generator_mode
@@ -24,14 +54,15 @@ class GeneratorService:
             "mode": mode,
             "ready": mode == "mock",
             "hardware": snapshot(),
-            "selection_status": "Hardware-validated model selection: pending",
+            "selection_status": "Groq configured" if mode == "groq" else "Cloud Gemini configured; quality evaluation pending" if mode in {"gemini", "groq"} else "Hardware-validated model selection: pending",
             "model": self.settings.generator_model,
             "error_code": None,
         }
-        if mode == "ollama":
+        if mode in {"ollama", "gemini", "groq"}:
             try:
                 info = self.client.inspect()
-                tokenizer()
+                if mode == "ollama":
+                    tokenizer()
                 result.update(ready=True, hardware=info["hardware"])
             except AuthError as error:
                 result["error_code"] = error.code
@@ -87,17 +118,18 @@ class GeneratorService:
         mode = self.settings.generator_mode
         if mode == "disabled":
             raise fail("GENERATOR_DISABLED")
-        if payload.batch_count is not None and mode != "ollama":
+        if payload.batch_count is not None and mode not in {"ollama", "gemini", "groq"}:
             raise fail("GENERATOR_REAL_REQUIRED", 409)
-        parameters = payload.model_dump(mode="json", exclude={"idempotency_key"})
+        parameters = payload.model_dump(mode="json", exclude={"idempotency_key", "batch_attempt"})
         fingerprint = sha256(
-            json.dumps({**parameters, "mode": mode}, sort_keys=True).encode()
+            json.dumps({**parameters, "mode": mode, "model": self.settings.generator_model}, sort_keys=True).encode()
         ).hexdigest()
         with self.database.session() as session:
             existing = self.existing(session, owner, payload.idempotency_key, fingerprint)
         if existing:
             return self.get(owner, existing)
-        if not self.rag.gate.acquire(blocking=False):
+        work_gate = cloud_work_slots if mode in {"gemini", "groq"} else self.rag.gate
+        if not work_gate.acquire(blocking=False):
             raise fail("GENERATOR_BUSY", 409)
         try:
             if mode == "mock":
@@ -113,43 +145,73 @@ class GeneratorService:
                 }
             else:
                 self.client.inspect()  # Fail before expensive embedding work.
-                found = self.rag.search(
-                    owner, SearchRequest(query=payload.topic, material_ids=payload.material_ids)
-                )
+                # Query embedding and its cache remain serialized. Release the
+                # local memory gate before waiting for any cloud response.
+                with self.rag.gate:
+                    source_position = (
+                        ((payload.batch_index + payload.batch_attempt + 0.5) % payload.batch_count) / payload.batch_count
+                        if payload.batch_count is not None else None
+                    )
+                    search_request = SearchRequest(query=payload.topic, material_ids=payload.material_ids)
+                    found = self.rag.search(owner, search_request, source_position=source_position)
+                    if not found["sources"] and source_position is not None:
+                        found = self.rag.search(owner, search_request)
                 if not found["sources"]:
                     raise fail("GENERATOR_INSUFFICIENT_EVIDENCE", 422)
                 previous = []
+                replacement_attempt = 0
                 if payload.batch_id is not None:
                     with self.database.session() as session:
-                        previous = session.execute(text("""
-                            SELECT v.stem FROM mcq.question_versions v
+                        previous_rows = session.execute(text("""
+                            SELECT v.stem,o.content AS correct_answer,(g.settings->'parameters'->>'batch_id'=:batch
+                              AND g.settings->'parameters'->>'batch_index'=:slot) AS same_slot
+                            FROM mcq.question_versions v
                             JOIN mcq.generation_runs g ON g.id=v.generation_run_id AND g.owner_id=v.owner_id
-                            WHERE v.owner_id=:owner AND g.settings->'parameters'->>'batch_id'=:batch
-                            ORDER BY v.created_at
-                        """), {"owner": owner, "batch": str(payload.batch_id)}).scalars().all()
-                    # Rotate the highest-relevance passages, not arbitrary document text.
-                    shift = payload.batch_index % len(found["sources"])
-                    found["sources"] = found["sources"][shift:] + found["sources"][:shift]
+                            JOIN mcq.options o ON o.version_id=v.id AND o.ordinal=v.correct_option
+                            WHERE v.owner_id=:owner AND (
+                              g.settings->'parameters'->>'batch_id'=:batch OR
+                              g.settings->'parameters'->'material_ids' @> CAST(:materials AS jsonb))
+                            ORDER BY same_slot DESC NULLS LAST,(g.settings->'parameters'->>'batch_id'=:batch) DESC,v.created_at DESC
+                            LIMIT 48
+                        """), {"owner": owner, "batch": str(payload.batch_id), "slot": str(payload.batch_index), "materials": json.dumps([str(m) for m in payload.material_ids])}).mappings().all()
+                    # Failed candidates for this slot come first in exclusions. Each saved
+                    # replacement rotates to another relevant passage instead of repeating it.
+                    found["sources"], previous, replacement_attempt = batch_context(
+                        found["sources"], previous_rows, payload.batch_index, payload.batch_attempt
+                    )
                 prompt, sources, tokens = build_prompt(
                     payload,
                     found["sources"],
-                    self.settings.llm_context_tokens,
-                    self.settings.llm_output_tokens,
+                    self.settings.gemini_context_tokens if mode in {"gemini", "groq"} else self.settings.llm_context_tokens,
+                    self.settings.gemini_output_tokens if mode in {"gemini", "groq"} else self.settings.llm_output_tokens,
                     previous,
+                    provider=mode, replacement_attempt=replacement_attempt,
                 )
                 if payload.batch_id is None:
                     generated, metadata = self.client.generate(prompt, tokens)
                 else:
                     generated, metadata = self.client.generate(prompt, tokens, seed=42 + payload.batch_index)
+                evidence_retry = generated.status == "draft" and not bind_evidence(generated.question, sources)
+                if evidence_retry:
+                    # One targeted retry only; quota, network and provider failures propagate.
+                    prompt, sources, tokens = build_prompt(
+                        payload, found["sources"],
+                        self.settings.gemini_context_tokens if mode in {"gemini", "groq"} else self.settings.llm_context_tokens,
+                        self.settings.gemini_output_tokens if mode in {"gemini", "groq"} else self.settings.llm_output_tokens,
+                        previous, provider=mode, evidence_retry=True, replacement_attempt=replacement_attempt,
+                    )
+                    if payload.batch_id is None:
+                        generated, metadata = self.client.generate(prompt, tokens)
+                    else:
+                        generated, metadata = self.client.generate(prompt, tokens, seed=43 + payload.batch_index)
                 metadata.update(
+                    evidence_retry=evidence_retry,
+                    replacement_attempt=replacement_attempt,
                     retrieval="semantic",
-                    prompt_version=PROMPT_VERSION,
-                    context_tokens=self.settings.llm_context_tokens,
-                    output_tokens=self.settings.llm_output_tokens,
-                    seed=42 + payload.batch_index,
-                    temperature=0.2,
-                    num_thread=2,
-                    num_gpu=0,
+                    prompt_version=f"mcq-conceptual-{mode}-v3" if mode in {"gemini", "groq"} else PROMPT_VERSION,
+                    context_tokens=self.settings.gemini_context_tokens if mode in {"gemini", "groq"} else self.settings.llm_context_tokens,
+                    output_tokens=self.settings.gemini_output_tokens if mode in {"gemini", "groq"} else self.settings.llm_output_tokens,
+                    **({"thinking_level": "LOW"} if mode in {"gemini", "groq"} else {"seed": 42 + payload.batch_index, "temperature": 0.2, "num_thread": 2, "num_gpu": 0}),
                 )
             candidate = generated.question
             if generated.status != "draft" or candidate is None:
@@ -157,7 +219,7 @@ class GeneratorService:
             cited = next(
                 (source for source in sources if source["citation"] == candidate.citation), None
             )
-            if not cited or candidate.evidence_quote not in cited["excerpt"]:
+            if not bind_evidence(candidate, sources):
                 raise fail("GENERATOR_EVIDENCE_MISMATCH", 422)
             # Exact substring evidence is not a factual correctness guarantee.
             metadata.update(
@@ -178,13 +240,13 @@ class GeneratorService:
                 else:
                     if payload.batch_id is not None:
                         stems = session.execute(text("""
-                            SELECT v.stem FROM mcq.question_versions v
+                            SELECT v.stem,o.content AS correct_answer FROM mcq.question_versions v
                             JOIN mcq.generation_runs g ON g.id=v.generation_run_id AND g.owner_id=v.owner_id
+                            JOIN mcq.options o ON o.version_id=v.id AND o.ordinal=v.correct_option
                             WHERE v.owner_id=:owner AND g.settings->'parameters'->>'batch_id'=:batch
-                        """), {"owner": owner, "batch": str(payload.batch_id)}).scalars().all()
-                        def normalize(value):
-                            return " ".join(re.findall(r"\w+", value.casefold()))
-                        if any(normalize(stem) == normalize(candidate.stem) for stem in stems):
+                        """), {"owner": owner, "batch": str(payload.batch_id)}).mappings().all()
+                        correct_answer = candidate.options[candidate.correct_option]
+                        if duplicate_batch_question(candidate.stem, correct_answer, stems):
                             raise fail("GENERATOR_DUPLICATE", 422)
                     for material in payload.material_ids:
                         self.rag.owned(session, owner, material)
@@ -269,7 +331,46 @@ class GeneratorService:
                     )
             return self.get(owner, version)
         finally:
-            self.rag.gate.release()
+            work_gate.release()
+
+    def resume_batch(self, owner, payload):
+        if payload.batch_count is None:
+            return None
+        wanted = payload.model_dump(mode="json", exclude={"idempotency_key", "batch_id", "batch_index", "batch_attempt"})
+        with self.database.session() as session:
+            for material in payload.material_ids:
+                self.rag.owned(session, owner, material)
+            batch_id = session.execute(text("""
+                SELECT g.settings->'parameters'->>'batch_id' FROM mcq.generation_runs g
+                WHERE g.owner_id=:owner AND g.settings->>'mode'=:mode
+                  AND g.settings->'parameters' @> CAST(:wanted AS jsonb)
+                  AND g.settings->'parameters'->'material_ids'=CAST(:materials AS jsonb)
+                  AND g.settings->'parameters'->>'batch_id' IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM mcq.generation_runs used
+                    JOIN mcq.question_versions v ON v.generation_run_id=used.id AND v.owner_id=used.owner_id
+                    JOIN mcq.question_releases r ON r.version_id=v.id
+                    WHERE used.owner_id=:owner AND used.settings->'parameters'->>'batch_id'=g.settings->'parameters'->>'batch_id')
+                ORDER BY g.created_at DESC,g.id DESC LIMIT 1
+            """), {"owner": owner, "mode": self.settings.generator_mode, "wanted": json.dumps(wanted), "materials": json.dumps(wanted["material_ids"])}).scalar_one_or_none()
+            if batch_id is None:
+                return None
+            rows = session.execute(text("""
+                SELECT DISTINCT ON ((g.settings->'parameters'->>'batch_index')::int)
+                    (g.settings->'parameters'->>'batch_index')::int AS idx, v.id,
+                    (SELECT r.recommendation FROM mcq.verifier_reports r
+                     WHERE r.owner_id=:owner AND r.version_id=v.id AND r.result->>'ai_executed'='true'
+                     ORDER BY r.created_at DESC,r.id DESC LIMIT 1) AS reviewed
+                FROM mcq.generation_runs g
+                JOIN mcq.question_versions v ON v.generation_run_id=g.id AND v.owner_id=g.owner_id
+                JOIN mcq.questions q ON q.id=v.question_id AND q.owner_id=v.owner_id
+                WHERE g.owner_id=:owner AND g.settings->'parameters'->>'batch_id'=:batch AND NOT q.archived
+                ORDER BY (g.settings->'parameters'->>'batch_index')::int,g.created_at DESC,v.created_at DESC,v.id DESC
+            """), {"owner": owner, "batch": batch_id}).mappings().all()
+        return {"id": batch_id, "items": [
+            {"index": row["idx"], "draft": self.get(owner, row["id"]), "reviewed": row["reviewed"]}
+            for row in rows if 0 <= row["idx"] < payload.batch_count
+        ]}
 
     def get(self, owner, version, *, include_released=False):
         with self.database.session() as session:

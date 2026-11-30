@@ -255,6 +255,14 @@ def test_private_practice_automatic_evidence_unseen_selection_and_no_repeat_mast
     assert done.status_code == 200, done.text
     assert done.json()["results_released"]
     assert client.get(STUDENT + "/learning", headers=student).json()["recommendation"] is None
+    feedback = client.post(
+        STUDENT + f"/attempts/{attempt['id']}/test-feedback", headers=student,
+        json=command(ratings=dict.fromkeys([
+            'question_quality', 'explanation_clarity', 'source_relevance',
+            'difficulty_fit', 'ease_of_use', 'overall',
+        ], 4)),
+    )
+    assert feedback.status_code == 200, feedback.text
     next_attempt = client.post(
         STUDENT + "/practice/start", headers=student, json=command(version_id=version)
     )

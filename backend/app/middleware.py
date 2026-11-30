@@ -104,13 +104,14 @@ class RequestMiddleware:
             # 15-second receive deadline. All other API bodies share one default.
             pdf_upload = scope.get("method") == "POST" and path.rstrip("/") == "/api/v1/materials"
             if api_request and not pdf_upload:
+                body_limit = 3 * 1024 * 1024 if scope.get('method') == 'POST' and path.rstrip('/') in ('/api/v1/auth/register-teacher', '/api/v1/auth/google/login', '/api/v1/auth/teacher-profile') else JSON_BODY_LIMIT
                 lengths = request_headers.getlist("content-length")
                 if lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])):
                     response = error_response(
                         Request(scope), 400, "INVALID_CONTENT_LENGTH", "Invalid request length."
                     )
                     return await response(scope, receive, send_response)
-                if lengths and int(lengths[0]) > JSON_BODY_LIMIT:
+                if lengths and int(lengths[0]) > body_limit:
                     response = error_response(
                         Request(scope), 413, "REQUEST_TOO_LARGE", "Request body is too large."
                     )
@@ -131,7 +132,7 @@ class RequestMiddleware:
                             if message["type"] == "http.disconnect":
                                 return
                             chunk = message.get("body", b"")
-                            if len(body) + len(chunk) > JSON_BODY_LIMIT:
+                            if len(body) + len(chunk) > body_limit:
                                 response = error_response(
                                     Request(scope),
                                     413,

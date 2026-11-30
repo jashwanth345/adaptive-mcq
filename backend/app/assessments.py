@@ -56,6 +56,7 @@ class Save(DraftInput):
 
 
 class Issue(Command):
+    self_enroll: bool = Field(False, strict=True)
     expiry_hours: int = Field(24, strict=True, ge=1, le=720)
 
 
@@ -120,6 +121,7 @@ class ParticipantView(BaseModel):
 
 
 class CodeView(BaseModel):
+    self_enroll: bool = False
     id: UUID
     expires_at: datetime | None
     revoked_at: datetime | None
@@ -275,7 +277,8 @@ class AssessmentService:
                 dict(r)
                 for r in session.execute(
                     text("""SELECT id,expires_at,revoked_at,
-                revoked_at IS NULL AND expires_at>clock_timestamp() AS active FROM mcq.reference_codes
+                revoked_at IS NULL AND expires_at>clock_timestamp() AS active,
+                EXISTS(SELECT 1 FROM mcq.assessment_invite_codes i WHERE i.code_id=mcq.reference_codes.id) AS self_enroll FROM mcq.reference_codes
                 WHERE assessment_id=:target ORDER BY created_at DESC,id DESC LIMIT 20"""),
                     params,
                 ).mappings()
@@ -306,7 +309,8 @@ class AssessmentService:
             with self.database.session() as session, session.begin():
                 result = session.execute(
                     text(
-                        "SELECT mcq.assessment_action(:owner,:target,:key,:op,CAST(:body AS jsonb),:digest)"
+                        ("SELECT mcq.assessment_share_action" if action in ("publish", "rotate") else "SELECT mcq.assessment_action")
+                        + "(:owner,:target,:key,:op,CAST(:body AS jsonb),:digest)"
                     ),
                     dict(
                         owner=owner,

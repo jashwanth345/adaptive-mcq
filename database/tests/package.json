@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node schema.test.mjs && node validation.test.mjs && node attempts.test.mjs && node feedback.test.mjs && node analytics.test.mjs && node evaluation.test.mjs"
+    "test": "node schema.test.mjs && node validation.test.mjs && node attempts.test.mjs && node practice-sets.test.mjs && node feedback.test.mjs && node analytics.test.mjs && node evaluation.test.mjs"
   },
   "description": "Test-only embedded PostgreSQL; not the application database",
   "devDependencies": {

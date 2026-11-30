@@ -27,7 +27,7 @@ def public_user(session, row) -> dict:
         .all()
     )
     return {key: row[key] for key in ("id", "email", "display_name", "created_at")} | {
-        "roles": roles
+        "roles": roles,
     }
 
 
@@ -83,15 +83,14 @@ class AuthService:
                 429, "RATE_LIMITED", "Too many attempts. Try again later.", math.ceil(row["retry"])
             )
 
-    def register(self, payload: RegisterRequest, peer: str, *, teacher=False):
+    def register(self, payload: RegisterRequest, peer: str):
         self.ensure_ready()
         self.consume_rate("register-ip", peer, self.settings.auth_register_ip_limit)
         hashed = self.security.hash_password(payload.password.get_secret_value())
         try:
             with self.database.session() as session, session.begin():
                 uid = session.execute(
-                    text("SELECT mcq.register_teacher(:email,:name,:hash)" if teacher
-                         else "SELECT mcq.register_student(:email,:name,:hash)"),
+                    text("SELECT mcq.register_student(:email,:name,:hash)"),
                     {"email": payload.email, "name": payload.display_name, "hash": hashed},
                 ).scalar_one()
                 if uid is None:
@@ -181,6 +180,18 @@ class AuthService:
             if not user["roles"]:
                 raise unauthorized()
             return Principal(user, claims["jti"])
+
+    def renew(self, principal: Principal):
+        token, expires = self.security.issue(principal.user["id"], principal.session_id, utc_now())
+        with self.database.session() as session, session.begin():
+            renewed = session.execute(
+                text("SELECT mcq.renew_auth_session(:uid,:sid,:expires)"),
+                {"uid": principal.user["id"], "sid": principal.session_id, "expires": expires},
+            ).scalar_one()
+            if not renewed:
+                raise unauthorized()
+        return {"access_token": token, "token_type": "bearer",
+                "expires_in": self.settings.access_token_minutes * 60, "user": principal.user}
 
     def logout(self, principal: Principal, all_sessions: bool = False):
         with self.database.session() as session, session.begin():
